@@ -317,6 +317,7 @@ export function PlanDiagram({
 	naturalSize,
 	monochrome,
 	fill,
+	onNodeClick,
 }: {
 	/** usePlanLayout's result for these same nodes + edges. */
 	layout: PlanLayout;
@@ -346,6 +347,8 @@ export function PlanDiagram({
 	 *  dock band's marginalia mode, where the diagram must fit BOTH the
 	 *  flank's width and the band's height rather than run width-first. */
 	fill?: boolean;
+	/** Interactive click callback for PlanPopup node inspection (v0.8). */
+	onNodeClick?: (nodeId: string) => void;
 }) {
 	// Pad only the full-extent render — the plan window's override viewBox is
 	// a deliberate viewport crop, and the popup keeps its own fit margins.
@@ -461,6 +464,8 @@ export function PlanDiagram({
 						transform={`translate(${layout.x.get(n.id) ?? 0}, ${layout.y.get(n.id) ?? 0})`}
 						data-testid={`plan-node-${n.id}`}
 						data-status={status}
+						className={onNodeClick ? "cursor-pointer" : undefined}
+						onClick={onNodeClick ? (e) => { e.stopPropagation(); onNodeClick(n.id); } : undefined}
 					>
 						{/* Rectangular — no corner rounding (owner). */}
 						<rect
@@ -589,8 +594,21 @@ const POPUP_PAD = GLOW_REACH;
  * territory. Surface 80% + blur (owner decision): the transcript ghosts
  * through while the focus owns the session area.
  */
-export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessage[]; onClose: () => void }) {
+export function PlanPopup({
+	messages,
+	onClose,
+	onRevisitNode,
+}: {
+	messages: readonly PopupMessage[];
+	onClose: () => void;
+	onRevisitNode?: (node: { id: string; title: string }) => void;
+}) {
 	const tree = useMemo(() => latestTree(messages), [messages]);
+	const [inspectedNodeId, setInspectedNodeId] = useState<string | null>(null);
+	const inspectedNode = useMemo(
+		() => (inspectedNodeId && tree ? tree.nodes.find((n) => n.id === inspectedNodeId) ?? null : null),
+		[inspectedNodeId, tree],
+	);
 	const statuses = useMemo(
 		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
 		[tree, messages],
@@ -779,9 +797,45 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 								markerId={markerId}
 								pad={POPUP_PAD}
 								naturalSize
+								onNodeClick={(id) => setInspectedNodeId(id)}
 							/>
 						</div>
 						<PlanLayoutProbe probe={plan.probe} />
+						{inspectedNode && (
+							<div
+								data-testid="plan-node-inspector"
+								className="pointer-events-auto absolute left-3 top-3 z-10 flex max-w-sm flex-col gap-1.5 rounded-xl border bg-card/95 p-3 text-xs shadow-xl backdrop-blur"
+							>
+								<div className="flex items-center justify-between gap-2">
+									<span className="font-semibold text-foreground">{inspectedNode.title}</span>
+									<span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
+										{statusOf(inspectedNode.id)}
+									</span>
+								</div>
+								<div className="mt-1 flex items-center justify-end gap-2">
+									<button
+										type="button"
+										onClick={() => setInspectedNodeId(null)}
+										className="rounded px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent"
+									>
+										Dismiss
+									</button>
+									{onRevisitNode && (
+										<button
+											type="button"
+											data-testid="plan-node-revisit"
+											onClick={() => {
+												onRevisitNode(inspectedNode);
+												onClose();
+											}}
+											className="rounded bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
+										>
+											Revisit concept
+										</button>
+									)}
+								</div>
+							</div>
+						)}
 						<div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-2">
 							<span className="text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
 							<div className="flex gap-1">

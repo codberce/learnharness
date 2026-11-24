@@ -42,6 +42,7 @@ if(typeof ResizeObserver!=="undefined"){new ResizeObserver(post).observe(documen
 window.addEventListener("resize",post);
 window.addEventListener("load",post);
 window.addEventListener("error",function(e){send({type:"demo-error",message:e.message||String(e)})});
+window.addEventListener("unhandledrejection",function(e){var r=e.reason;send({type:"demo-error",message:(r&&r.message)?r.message:String(r||"Unhandled promise rejection")})});
 setTimeout(post,50);
 setTimeout(post,400);
 })();</script>`;

@@ -106,6 +106,56 @@
   padding: 0.5rem 0;
   color: color-mix(in srgb, var(--foreground, #e6e6e6) 50%, transparent);
 }
+.lh-coding-runner-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.lh-coding-runner-btn {
+  cursor: pointer;
+  border: 1px solid var(--border, #434343);
+  border-radius: 0.375rem;
+  background: transparent;
+  color: var(--foreground, #e6e6e6);
+  padding: 0.25rem 0.625rem;
+  font-size: 12px;
+  font-weight: 500;
+}
+.lh-coding-runner-btn--primary {
+  background: color-mix(in srgb, var(--primary, #60a5fa) 18%, transparent);
+  border-color: color-mix(in srgb, var(--primary, #60a5fa) 50%, transparent);
+}
+.lh-coding-runner-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.lh-coding-runner-cmd {
+  margin-left: auto;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: var(--muted-foreground, #8d8d8d);
+}
+.lh-coding-runner-inspect,
+.lh-coding-runner-pre {
+  margin: 0.5rem 0 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.375rem;
+  border: 1px solid var(--border, #434343);
+  background: var(--muted, #1f1f1f);
+  color: var(--foreground, #e6e6e6);
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  max-height: 14rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lh-coding-runner-pre--err { color: #f87171; }
+.lh-coding-runner-output { margin-top: 0.5rem; }
+.lh-coding-runner-status { font-size: 12px; font-weight: 600; }
+.lh-coding-runner-status--passed { color: #4ade80; }
+.lh-coding-runner-status--failed,
+.lh-coding-runner-status--error { color: #f87171; }
+.lh-coding-runner-meta { font-size: 12px; color: var(--muted-foreground, #8d8d8d); }
 @media (prefers-reduced-motion: reduce) {
   .lh-coding-disclosure > button { transition: none; }
 }

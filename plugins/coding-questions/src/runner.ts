@@ -41,6 +41,31 @@ function capture() {
   };
 }
 
+const SENSITIVE_ENV_PATTERNS = [
+  /API_KEY$/i,
+  /SECRET$/i,
+  /TOKEN$/i,
+  /PASSWORD$/i,
+  /PASSPHRASE$/i,
+  /^LH_DESKTOP_/i,
+  /^LH_AUTH_/i,
+  /^LH_ACCESS_/i,
+  /^AWS_/i,
+  /^GITHUB_TOKEN$/i,
+];
+
+/** Scrub sensitive credentials from spawned test subprocesses so untrusted
+ *  model-authored test scripts cannot exfiltrate host API keys via env. */
+export function sanitizedRunnerEnv(baseEnv: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (value === undefined) continue;
+    if (SENSITIVE_ENV_PATTERNS.some((re) => re.test(key))) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -63,6 +88,7 @@ async function observeProcess(
   try {
     child = spawn(tests.program, tests.args, {
       cwd,
+      env: sanitizedRunnerEnv(process.env) as NodeJS.ProcessEnv,
       shell: false,
       // A separate POSIX process group lets us kill descendants even when the
       // driver exits first and its descendants still hold our output pipes.

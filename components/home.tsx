@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
-import { CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
+import { CornerDownLeftIcon, DumbbellIcon, GraduationCapIcon, LayoutDashboardIcon, WaypointsIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
+import { StudyDashboard } from "@/components/study-dashboard";
 import { SetupDialog } from "@/components/setup-dialog";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
@@ -101,7 +102,8 @@ export function Home({
 	 *  may carry proposition picks from the chain table (the chip above
 	 *  the composer opens the picker; the picks seed the opening prompt).
 	 *  Not enforcing any input format — the picks are a convenience. */
-	const [mode, setMode] = useState<"teach" | "practice">("teach");
+	const [mode, setMode] = useState<"teach" | "practice" | "teachback">("teach");
+	const [homeView, setHomeView] = useState<"graph" | "dashboard">("graph");
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
@@ -155,7 +157,7 @@ export function Home({
 			// chains among them); the prompt stays the learner's own words.
 			const target = await starterRef.current.start({
 				title: t,
-				...(mode === "practice" ? { kind: "practice" } : {}),
+				...(mode === "practice" ? { kind: "practice" } : mode === "teachback" ? { kind: "teachback" } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
 			}, fetch, JSON.stringify(catalog?.slots.strong));
 			router.push(target);
@@ -188,7 +190,9 @@ export function Home({
 			    untouched, and the chain table stays behind its button. */}
 			<div ref={bodyRef} className="absolute inset-0">
 			<main className="absolute inset-0">
-				{rendering ? (
+				{homeView === "dashboard" ? (
+					<StudyDashboard onSwitchToGraph={() => setHomeView("graph")} />
+				) : rendering ? (
 					<GraphView
 						folderFilterSlot={folderFilterSlot}
 						chainSelectOpen={chainSelectOpen}
@@ -277,7 +281,13 @@ export function Home({
 								void start();
 							}
 						}}
-						placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+						placeholder={
+							mode === "practice"
+								? "What do you want to practice?"
+								: mode === "teachback"
+									? "What concept will you teach back from first principles?"
+									: "What do you want to learn?"
+						}
 						autoFocus
 						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 					/>
@@ -302,7 +312,7 @@ export function Home({
 						turns={[] as TurnUsage[]}
 						leadingSlot={
 							<div className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">
-								{(["teach", "practice"] as const).map((m) => (
+								{(["teach", "practice", "teachback"] as const).map((m) => (
 									<button
 										key={m}
 										type="button"
@@ -315,8 +325,8 @@ export function Home({
 												: "text-muted-foreground hover:text-foreground")
 										}
 									>
-										{m === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" /> : null}
-										{m === "teach" ? "Teach" : "Practice"}
+										{m === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" /> : m === "teachback" ? <GraduationCapIcon aria-hidden="true" className="size-3" /> : null}
+										{m === "teach" ? "Teach" : m === "practice" ? "Practice" : "Teach-Back"}
 									</button>
 								))}
 							</div>
@@ -336,6 +346,26 @@ export function Home({
 				    sits the header's top gap from the left edge. */}
 				<div className="pointer-events-auto contents">
 					<SidebarToggle />
+				</div>
+				<div className="lh-no-drag pointer-events-auto flex items-center gap-0.5 rounded-xl border bg-card/85 p-0.5 shadow-sm backdrop-blur" data-testid="home-view-switch">
+					<button
+						type="button"
+						data-testid="home-view-graph"
+						onClick={() => setHomeView("graph")}
+						className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors ${homeView === "graph" ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:text-foreground"}`}
+					>
+						<WaypointsIcon className="size-3.5" />
+						<span className="hidden sm:inline">Graph</span>
+					</button>
+					<button
+						type="button"
+						data-testid="home-view-dashboard"
+						onClick={() => setHomeView("dashboard")}
+						className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors ${homeView === "dashboard" ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:text-foreground"}`}
+					>
+						<LayoutDashboardIcon className="size-3.5" />
+						<span className="hidden sm:inline">Dashboard</span>
+					</button>
 				</div>
 				{/* The graph's folder filter portals here (view only; graph
 				    rendering on). Empty when GraphView renders no control. */}

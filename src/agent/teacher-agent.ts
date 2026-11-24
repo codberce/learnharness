@@ -61,6 +61,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
 	"plan_init", "list_sessions", "list_propositions", "search_graph", "inspect_nodes", "trace_prerequisites",
+	"derivation_exercise", "teachback_assess",
 	"problem", "conclude", sendToUserTool.name,
 ] as const);
 
@@ -149,6 +150,8 @@ export interface AgentBuildOptions {
 	 *  fresh per turn, honoring enabled overrides (switch on + file
 	 *  exists); absent → the cached pure-source composition. */
 	promptSwitches?: Record<string, boolean>;
+	/** Teaching cadence mode (v0.8): rigorous (default) vs flow (smoother pacing). */
+	cadence?: "rigorous" | "flow";
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -202,6 +205,12 @@ function makeQuestionStopper(kind: AgentKind) {
 	};
 }
 
+const FLOW_CADENCE_ADDENDUM = `## Adaptive Cadence: Flow Mode
+The learner has selected **Flow Mode** for smoother momentum:
+- You may cover 2–3 closely connected ideas before issuing a quick synthesis check instead of gating every micro-step with a quiz.
+- Keep quizzes punchy and high-signal (focus on core conceptual pivots rather than trivial recall checks).
+- Still preserve mastery verification before marking a major plan node done.`;
+
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
 	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }) {
 	// Practice never reaches the role fallback (the handler ALWAYS injects
@@ -215,7 +224,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const composedPrompt = opts.promptSwitches
 		? composeInstructions(kind, opts.promptSwitches)
 		: composedInstructions[kind]!;
-	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
+	const cadencePrompt = kind === "teacher" && opts.cadence === "flow"
+		? `${composedPrompt}\n\n---\n\n${FLOW_CADENCE_ADDENDUM}`
+		: composedPrompt;
+	const builtinPrompt = narrationGuard ? `${cadencePrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : cadencePrompt;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const builtinTools = [

@@ -16,10 +16,16 @@ function mountRecordedTests(container: HTMLElement, ctx: PluginFrontendContext, 
 }
 
 export function activate(ctx: PluginFrontendContext): () => void {
+  const dryRun = async (answer: string, tests: CodingPayload["tests"]): Promise<CodingTestResult> => {
+    const raw = await ctx.call("dry-run", { answer, tests });
+    const parsed = readTestResult(raw);
+    if (!parsed) throw new Error("Unexpected dry-run result.");
+    return parsed;
+  };
   const unregisterQuestion = ctx.registerQuestionRenderer({
     id: QUESTION_TYPE_ID,
     supportedContractVersions: [1],
-    mountAnswerEditor,
+    mountAnswerEditor: (container, props) => mountAnswerEditor(container, props, dryRun),
     mountAnswered(container, props) {
       if (props.signal.aborted) return;
       let questionCleanup: (() => void) | undefined;
@@ -45,7 +51,7 @@ export function activate(ctx: PluginFrontendContext): () => void {
   const unregisterProblem = ctx.registerProblemRenderer({
     id: PROBLEM_TYPE_ID,
     supportedContractVersions: [1],
-    mountSubmissionEditor,
+    mountSubmissionEditor: (container, props) => mountSubmissionEditor(container, props, dryRun),
     mountSubmitted(container, props) {
       if (props.signal.aborted) return;
       let codeCleanup: (() => void) | undefined;

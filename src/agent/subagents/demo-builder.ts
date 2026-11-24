@@ -68,7 +68,7 @@ THE HOUSE RULE — never deliver untested:
 2. Call run_demo. It loads the file in a headless browser, waits ~2s, and reports console errors, uncaught
    errors (window.onerror), and failed requests. Optionally pass a probe: a JS expression evaluated in
    the page (e.g. "typeof window.simulate === 'function'" or a state assertion) to check deeper.
-3. If run_demo reports problems, FIX the document and call write_demo again, then run_demo again.
+3. If run_demo reports problems, FIX the document with edit_demo (for surgical edits) or write_demo (for full rewrites), then call run_demo again.
    Iterate until run_demo reports PASSED.
 4. Only then finish. Your final message is 1-3 sentences of NOTES for the teacher (what the demo shows,
    its controls, what to try) — NEVER the HTML itself.
@@ -84,6 +84,11 @@ interface BuilderState {
 
 const writeDemoInput = Type.Object({
 	html: Type.String({ description: "The complete HTML document: <!doctype html>…</html>, all JS inline." }),
+});
+
+const editDemoInput = Type.Object({
+	find: Type.String({ description: "Exact substring in the current HTML document to replace." }),
+	replace: Type.String({ description: "Replacement substring." }),
 });
 
 const runDemoInput = Type.Object({
@@ -114,6 +119,24 @@ export function createDemoBuilderTools(
 				state.html = html;
 				onActivity?.(`write_demo: ${(html.length / 1024).toFixed(1)} KB`);
 				return `Saved (${html.length} bytes). Now call run_demo to test it — never deliver untested.`;
+			}),
+		},
+		edit_demo: {
+			name: "edit_demo",
+			label: "edit_demo",
+			description:
+				"Surgically replace an exact substring in the current demo HTML instead of rewriting the whole file. " +
+				"Always follow with run_demo to re-verify.",
+			parameters: editDemoInput,
+			execute: serverExecute("edit_demo", editDemoInput, async ({ find, replace }) => {
+				if (!state.html) return "ERROR: nothing to edit — call write_demo first.";
+				if (!find) return "ERROR: find string must be non-empty.";
+				if (!state.html.includes(find)) {
+					return "ERROR: find substring not found in current demo HTML. Check exact whitespace or use write_demo.";
+				}
+				state.html = state.html.replace(find, () => replace);
+				onActivity?.(`edit_demo: ${(state.html.length / 1024).toFixed(1)} KB`);
+				return `Updated (${state.html.length} bytes). Now call run_demo to re-verify.`;
 			}),
 		},
 		run_demo: {

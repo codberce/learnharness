@@ -1,8 +1,26 @@
 import type { PluginBackendContext } from "learnharness-plugin-api";
+import { randomUUID } from "node:crypto";
 import { definition, instructions, practiceInstructions, problemDefinition, readTests } from "./contract.ts";
 import { runTests } from "./runner.ts";
 
 export function activate(ctx: PluginBackendContext): () => void {
+  const unregisterDryRun = typeof ctx.handle === "function"
+    ? ctx.handle("dry-run", (input: unknown) => {
+        if (!input || typeof input !== "object" || Array.isArray(input)) {
+          throw new Error("Invalid dry-run input.");
+        }
+        const record = input as { answer?: unknown; tests?: unknown };
+        if (typeof record.answer !== "string") throw new Error("Coding answers must be strings.");
+        const tests = readTests({ tests: record.tests });
+        return runTests({
+          dataDirectory: ctx.dataDirectory,
+          questionId: `dry-${randomUUID()}`,
+          answer: record.answer,
+          tests,
+          signal: ctx.signal,
+        });
+      })
+    : () => {};
   const unregisterQuestion = ctx.registerQuestionType({
     ...definition,
     gradeAnswer(context) {
@@ -36,5 +54,6 @@ export function activate(ctx: PluginBackendContext): () => void {
     unregisterPracticeInstructions();
     unregisterProblem();
     unregisterQuestion();
+    unregisterDryRun();
   };
 }

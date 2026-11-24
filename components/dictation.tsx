@@ -302,6 +302,8 @@ export type Dictation = {
 	finishFor: (destinationId: string) => Promise<void>;
 	/** Terminal-state explanation, shown inside the wide button (cleared on the next start). */
 	error: string | null;
+	/** Live interim hypothesis text when using Web Speech fallback. */
+	interimText?: string;
 	/** Latest observed RMS, 0..1 — sampled by the meter's own tick, never reset. */
 	levelRef: { current: number };
 	/** Not idle — from the click until the stop completes (the optimistic window). */
@@ -357,8 +359,10 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const disabledRef = useRef(disabled);
 	disabledRef.current = disabled;
 	const [error, setError] = useState<string | null>(null);
+	const [interimText, setInterimText] = useState("");
 	/** Latest RMS from the worklet — the meter samples this (dictate pattern). */
 	const levelRef = useRef(0);
+	const speechRecRef = useRef<{ stop: () => void; abort: () => void } | null>(null);
 	/** Fresh fallback for the next start; a live run retains its own target. */
 	const appendRef = useRef(append);
 	appendRef.current = append;
@@ -431,6 +435,12 @@ export function useDictation({ append, destination = "primary", disabled = false
 		workletRef.current?.disconnect();
 		workletRef.current = null;
 		// The AudioContext is app-lifetime (mitigation C) — nodes die, it stays.
+		const sr = speechRecRef.current;
+		speechRecRef.current = null;
+		if (sr) {
+			try { sr.abort(); } catch {}
+		}
+		setInterimText("");
 		const ws = wsRef.current;
 		wsRef.current = null;
 		if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
@@ -629,7 +639,63 @@ export function useDictation({ append, destination = "primary", disabled = false
 			token = await tokenPromise;
 		} catch (e) {
 			if (gen !== genRef.current) return;
-			setError(e instanceof Error ? e.message : "token unavailable");
+			const errMsg = e instanceof Error ? e.message : "token unavailable";
+			// Keyless Web Speech API fallback when the browser supports it (v0.8):
+			// keeps dictation zero-config on Chrome/Edge/Safari without Deepgram,
+			// while preserving the exact DICTATION_KEYLESS error when unsupported.
+			const SpeechRecCtor =
+				typeof window !== "undefined"
+					? ((window as unknown as Record<string, unknown>).SpeechRecognition ??
+						(window as unknown as Record<string, unknown>).webkitSpeechRecognition)
+					: undefined;
+			if (errMsg === DICTATION_KEYLESS && typeof SpeechRecCtor === "function") {
+				try {
+					const rec = new (SpeechRecCtor as new () => {
+						continuous: boolean;
+						interimResults: boolean;
+						lang: string;
+						onresult: ((ev: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+						onerror: ((ev: { error: string }) => void) | null;
+						onend: (() => void) | null;
+						start: () => void;
+						stop: () => void;
+						abort: () => void;
+					})();
+					rec.continuous = true;
+					rec.interimResults = true;
+					rec.lang = language === "multi" ? "en-US" : language;
+					rec.onresult = (ev) => {
+						if (gen !== genRef.current) return;
+						let interim = "";
+						for (let i = ev.resultIndex; i < ev.results.length; i++) {
+							const r = ev.results[i];
+							if (!r) continue;
+							const t = r[0]?.transcript?.trim();
+							if (!t) continue;
+							if (r.isFinal) bufferRef.current.push(t);
+							else interim += (interim ? " " : "") + t;
+						}
+						setInterimText(interim);
+					};
+					rec.onerror = (ev) => {
+						if (gen !== genRef.current) return;
+						if (ev.error !== "no-speech" && ev.error !== "aborted") {
+							setError(`Browser speech: ${ev.error}`);
+						}
+					};
+					rec.onend = () => {
+						if (gen !== genRef.current) return;
+						cleanup(false);
+					};
+					speechRecRef.current = rec;
+					rec.start();
+					setPhase("recording");
+					return;
+				} catch {
+					// Fall through to honest DICTATION_KEYLESS error if start fails.
+				}
+			}
+			setError(errMsg);
 			cleanup();
 			return;
 		}
@@ -652,6 +718,20 @@ export function useDictation({ append, destination = "primary", disabled = false
 		sourceRef.current = null;
 		workletRef.current?.disconnect();
 		workletRef.current = null;
+
+		const sr = speechRecRef.current;
+		if (sr) {
+			try {
+				sr.stop();
+			} catch {
+				cleanup(false);
+				return;
+			}
+			safetyRef.current = setTimeout(() => {
+				if (gen === genRef.current) cleanup(false);
+			}, 1500);
+			return;
+		}
 
 		const ws = wsRef.current;
 		if (ws && ws.readyState === WebSocket.OPEN) {
@@ -734,6 +814,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		toggleFor,
 		finishFor,
 		error,
+		interimText,
 		levelRef,
 		active: phase !== "idle",
 		toggle,
@@ -757,7 +838,7 @@ export function useDictation({ append, destination = "primary", disabled = false
  *             (full text in the tooltip), cleared on the next click.
  */
 export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
-	const { phase, error, levelRef, toggle, active, clearError, blocked } = dictation;
+	const { phase, error, interimText, levelRef, toggle, active, clearError, blocked } = dictation;
 	const { open: openSettings } = useSettingsDialog();
 	/** The keyless click (zero-keys wave, owner dictation trio): the errored
 	 *  idle button deep-links Settings → Keys → the Deepgram row and clears
@@ -851,6 +932,11 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 				</button>
 			</Hint>
 			<span className="size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden />
+			{interimText && (
+				<span className="max-w-[160px] truncate text-[11px] italic text-muted-foreground" data-testid="dictation-interim">
+					{interimText}
+				</span>
+			)}
 			<div ref={meterRef} className="flex h-4 min-w-0 flex-1 items-center gap-[2px]" data-testid="dictation-meter">
 				{levels.slice(-cellCount).map((v, i) => (
 					<span

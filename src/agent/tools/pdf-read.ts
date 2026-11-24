@@ -5,6 +5,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import { pdfExtract, pdfInfo, pdfProbe, pdfSearch } from "../subagents/pdf-ops.ts";
 import { safeFetch } from "./safe-fetch.ts";
+import { healToolRecord } from "./heal.ts";
 
 /**
  * PDF reading tools for the RESEARCHER sub-agent (owner design B,
@@ -94,7 +95,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 		query: Type.String({ description: "Text to find (case-insensitive substring)" }),
 	});
 
-	return {
+	return healToolRecord({
 		web_fetch_pdf: {
 			name: "web_fetch_pdf",
 			label: "web_fetch_pdf",
@@ -103,7 +104,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 				"(short ≤10 pages, medium ≤40, long), and flagged (math/image-heavy) pages. " +
 				"Then read it with pdf_extract / pdf_search. Use when web_fetch reports a URL is a PDF.",
 			parameters: pdfFetchInput,
-			execute: serverExecute("web_fetch_pdf", pdfFetchInput, async ({ url }): Promise<PdfFetchSummary | string> => {
+			execute: serverExecute("web_fetch_pdf", pdfFetchInput, async ({ url }, ctx): Promise<PdfFetchSummary | string> => {
 				try {
 					const parsed = new URL(url);
 					if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
@@ -112,12 +113,14 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 					return `web_fetch_pdf failed: invalid URL "${url}"`;
 				}
 				try {
+					const timeoutSignal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+					const combinedSignal = ctx?.signal ? AbortSignal.any([timeoutSignal, ctx.signal]) : timeoutSignal;
 					const resp = await safeFetch(url, {
 						headers: {
 							"User-Agent": USER_AGENT,
 							Accept: "application/pdf,application/octet-stream,*/*",
 						},
-						signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+						signal: combinedSignal,
 					});
 					if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
 					const contentType = resp.headers.get("content-type") ?? "";
@@ -210,7 +213,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 				}
 			}),
 		},
-	};
+	});
 }
 
 function parsedPathname(url: string): string {

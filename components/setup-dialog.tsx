@@ -359,7 +359,32 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	// closing an already-configured setup. No saved model/thinking writes.
 	if (closeAfterConnection) return null;
 
-	const allPicked = SLOT_ORDER.every((s) => picked[s]);
+	const availableAll = catalog?.models ?? [];
+	const visionModelsAvailable = availableAll.some((m) => m.input.includes("image") || m.provider === CUSTOM_PROVIDER.id);
+	const allPicked = Boolean(picked.strong && picked.cheap && (picked.vision || !visionModelsAvailable));
+
+	/** 1-click recommended tier preset (v0.8): picks a strong flagship, a fast
+	 *  cheap worker, and a vision-capable model from the user's keyed catalog. */
+	function applyRecommendedPreset() {
+		if (!catalog?.models.length) return;
+		const models = catalog.models;
+		const byPattern = (patterns: RegExp[], list = models) =>
+			patterns.map((re) => list.find((m) => re.test(m.id))).find(Boolean) ?? list[0];
+		const strong = byPattern([/sonnet-4|opus-4|gpt-5|gpt-4\.1(?!-mini)|gemini-2\.5-pro|gemini-3/i, /sonnet|gpt-4o(?!-mini)|pro/i]);
+		const cheap = byPattern([/haiku|mini|flash|nano|lite/i, /sonnet|gpt-4o/i]);
+		const visionPool = models.filter((m) => m.input.includes("image") || m.provider === CUSTOM_PROVIDER.id);
+		const vision = byPattern([/flash|haiku|mini|gpt-4o|sonnet|pro/i], visionPool.length ? visionPool : models);
+		const nextPicked: Partial<Record<ModelSlotName, ModelSelection>> = {};
+		const nextLevels: Partial<Record<ModelSlotName, ThinkingLevel>> = { ...levels };
+		for (const [slot, entry] of [["strong", strong], ["cheap", cheap], ["vision", vision]] as const) {
+			if (!entry) continue;
+			editedSlots.current.add(slot);
+			nextPicked[slot] = entry;
+			nextLevels[slot] = populateLevel(nextLevels[slot], entry.supportedLevels);
+		}
+		setPicked(nextPicked);
+		setLevels(nextLevels);
+	}
 
 	/** Stage 1's save: PUT the pasted key, dispatch the keys signal, and
 	 *  CLEAN the local key field. The fresh catalog decides whether to
@@ -392,11 +417,13 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		setError(null);
 		const models: ModelsSettings = {};
 		for (const slot of SLOT_ORDER) {
+			const chosen = picked[slot] ?? (slot === "vision" && !visionModelsAvailable ? picked.strong : undefined);
+			if (!chosen) continue;
 			const level = levels[slot];
 			models[slot] = {
 				// Advanced controls stay out of setup; never erase their saved choice.
 				...(catalog?.slots[slot]?.cacheRetention !== undefined ? { cacheRetention: catalog.slots[slot]!.cacheRetention } : {}),
-				model: { provider: picked[slot]!.provider, id: picked[slot]!.id },
+				model: { provider: chosen.provider, id: chosen.id },
 				...(level ? { thinkingLevel: level } : {}),
 			};
 		}
@@ -462,9 +489,26 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 					<div className="flex flex-col px-6 py-5">{keysBody}</div>
 				) : (
 					<div className="flex flex-col gap-4 overflow-y-auto px-6 py-5" data-testid="setup-stage-pickers">
-						<p className="text-xs text-muted-foreground">
-							Pick the model for each tier. All three are required before chats can start.
-						</p>
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<p className="text-xs text-muted-foreground">
+								Pick the model for each tier, or auto-fill recommended defaults from your keyed providers.
+							</p>
+							{availableAll.length > 0 && (
+								<button
+									type="button"
+									data-testid="setup-auto-preset"
+									onClick={applyRecommendedPreset}
+									className="shrink-0 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary transition-colors hover:bg-primary/20"
+								>
+									Auto-fill recommended
+								</button>
+							)}
+						</div>
+						{!visionModelsAvailable && availableAll.length > 0 && (
+							<p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+								No image-capable model found on your keyed providers — you can still proceed now (visual inspection will fall back until you add a vision model).
+							</p>
+						)}
 						{SLOT_ORDER.map((slot) => {
 							const entry = picked[slot];
 							const level = levels[slot];

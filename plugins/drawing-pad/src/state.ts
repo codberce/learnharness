@@ -32,7 +32,28 @@ export interface SessionSheet {
 export type PublishReason = "sheet" | "ink" | "camera" | "tool";
 export interface Capture { session: SessionSheet; draft: Draft; signature: string; color: string; imageScale: number; sendImage: boolean }
 
-/** Window-owned only. No storage, navigation parsing, or host input reconstruction. */
+const DRAFT_STORAGE_PREFIX = "lh.drawingpad.strokes.v1.";
+
+function savePersistedStrokes(sessionId: string, strokes: Stroke[]): void {
+  try {
+    if (typeof globalThis.localStorage === "undefined") return;
+    const key = DRAFT_STORAGE_PREFIX + sessionId;
+    if (!strokes.length) globalThis.localStorage.removeItem(key);
+    else globalThis.localStorage.setItem(key, JSON.stringify(strokes));
+  } catch { /* best-effort browser draft persistence */ }
+}
+
+function loadPersistedStrokes(sessionId: string): Stroke[] {
+  try {
+    if (typeof globalThis.localStorage === "undefined") return [];
+    const raw = globalThis.localStorage.getItem(DRAFT_STORAGE_PREFIX + sessionId);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as Stroke[]) : [];
+  } catch { return []; }
+}
+
+/** Window-owned with best-effort localStorage ink recovery across reloads. */
 export class Sheets {
   readonly sessions = new Map<string, SessionSheet>();
   color = DEFAULT_DARK_INK_COLOR;
@@ -90,7 +111,8 @@ export class Sheets {
   /** Delivery resolution is not a drawing edit and does not trigger practice resends. */
   setImageScale(imageScale: number): void { this.imageScale = imageScale; }
   create(state: SessionSheet, sheet: Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color">): Draft {
-    const draft = { ...sheet, color: this.currentColor(), id: ++this.nextId, revision: 0, strokes: [], hasInk: false };
+    const recovered = loadPersistedStrokes(state.id);
+    const draft = { ...sheet, color: this.currentColor(), id: ++this.nextId, revision: 0, strokes: recovered, hasInk: visibleStrokes(recovered).length > 0 };
     state.draft = draft;
     state.pan = { x: 0, y: 0 };
     this.publish("sheet");
@@ -99,6 +121,7 @@ export class Sheets {
   update(state: SessionSheet, strokes: Stroke[]): void {
     if (!state.draft) return;
     state.draft = { ...state.draft, revision: state.draft.revision + 1, strokes, hasInk: visibleStrokes(strokes).length > 0 };
+    savePersistedStrokes(state.id, strokes);
     this.publish("ink");
   }
   setTool(state: SessionSheet, tool: Tool): void { state.tool = tool; this.publish("tool"); }

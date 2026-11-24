@@ -8,6 +8,10 @@ import type { PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuest
 import { isReady, normalizeLineEndings, type CodingPayload, type CodingQuestionPayload } from "./contract.ts";
 import { supportsSyntaxDiagnostics, syntaxDiagnosticsExtension } from "./diagnostics.ts";
 
+import type { CodingTestResult, CodingTests } from "./test-result.ts";
+
+export type DryRunFn = (answer: string, tests: CodingTests) => Promise<CodingTestResult>;
+
 export function findLanguage(name: string): LanguageDescription | null {
   return LanguageDescription.matchLanguageName(languages, name.trim(), false);
 }
@@ -106,10 +110,10 @@ function createCodeView(container: HTMLElement, language: string, code: string, 
 }
 
 type CodeEditorProps = Pick<PluginQuestionEditorProps, "answer" | "active" | "signal" | "onChange"> & {
-  readonly input: { payload: Pick<CodingPayload, "language" | "starterCode"> };
+  readonly input: { payload: Pick<CodingPayload, "language" | "starterCode"> & { tests?: CodingTests } };
 };
 
-function mountCodeEditor(container: HTMLElement, props: CodeEditorProps): PluginQuestionEditorHandle {
+function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRun?: DryRunFn): PluginQuestionEditorHandle {
   let disposed = false;
   let active = props.active;
   const initialCode = props.answer.status === "empty" ? normalizeLineEndings(props.input.payload.starterCode ?? "") : codeFromAnswer(props.answer);
@@ -119,10 +123,101 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps): Plugin
   const editor = createCodeView(container, props.input.payload.language, initialCode, active, code => {
     if (active) publish(code);
   });
+  // v0.8 Dry-Run ("Run Tests") + Test Inspection Panel before submission
+  const doc = container.ownerDocument;
+  const tests = props.input.payload.tests;
+  let runnerBar: HTMLDivElement | null = null;
+  let inspectPanel: HTMLPreElement | null = null;
+  let outputPanel: HTMLDivElement | null = null;
+  if (tests && onDryRun) {
+    runnerBar = doc.createElement("div");
+    runnerBar.className = "lh-coding-runner-bar";
+    const runBtn = doc.createElement("button");
+    runBtn.type = "button";
+    runBtn.className = "lh-coding-runner-btn lh-coding-runner-btn--primary";
+    runBtn.textContent = "Run tests";
+    const inspectBtn = doc.createElement("button");
+    inspectBtn.type = "button";
+    inspectBtn.className = "lh-coding-runner-btn";
+    inspectBtn.textContent = "Inspect test command";
+    const cmdBadge = doc.createElement("span");
+    cmdBadge.className = "lh-coding-runner-cmd";
+    cmdBadge.textContent = `${tests.program} ${tests.args.join(" ")}`.trim();
+    runnerBar.append(runBtn, inspectBtn, cmdBadge);
+
+    inspectPanel = doc.createElement("pre");
+    inspectPanel.className = "lh-coding-runner-inspect";
+    inspectPanel.hidden = true;
+    inspectPanel.textContent = `# Command: ${tests.program} ${tests.args.join(" ")}\n\n${tests.code}`;
+
+    outputPanel = doc.createElement("div");
+    outputPanel.className = "lh-coding-runner-output";
+    outputPanel.hidden = true;
+
+    inspectBtn.addEventListener("click", () => {
+      if (!inspectPanel) return;
+      inspectPanel.hidden = !inspectPanel.hidden;
+      inspectBtn.textContent = inspectPanel.hidden ? "Inspect test command" : "Hide test command";
+    });
+    runBtn.addEventListener("click", async () => {
+      if (disposed || !active || !outputPanel) return;
+      runBtn.disabled = true;
+      runBtn.textContent = "Running…";
+      outputPanel.hidden = false;
+      outputPanel.innerHTML = "";
+      const runningNote = doc.createElement("div");
+      runningNote.className = "lh-coding-runner-meta";
+      runningNote.textContent = `Running ${tests.program}…`;
+      outputPanel.append(runningNote);
+      try {
+        const res = await onDryRun(editor.view.state.doc.toString(), tests);
+        if (disposed) return;
+        outputPanel.innerHTML = "";
+        const header = doc.createElement("div");
+        header.className = `lh-coding-runner-status lh-coding-runner-status--${res.status}`;
+        header.textContent =
+          res.status === "passed"
+            ? "Tests passed (exit 0) — dry run only, submit when ready"
+            : res.status === "failed"
+              ? `Tests failed (exit ${res.exitCode ?? "?"})`
+              : `Error: ${res.message ?? "test runner error"}`;
+        outputPanel.append(header);
+        if (res.stdout) {
+          const outPre = doc.createElement("pre");
+          outPre.className = "lh-coding-runner-pre";
+          outPre.textContent = res.stdout;
+          outputPanel.append(outPre);
+        }
+        if (res.stderr) {
+          const errPre = doc.createElement("pre");
+          errPre.className = "lh-coding-runner-pre lh-coding-runner-pre--err";
+          errPre.textContent = res.stderr;
+          outputPanel.append(errPre);
+        }
+      } catch (err) {
+        if (!disposed && outputPanel) {
+          outputPanel.innerHTML = "";
+          const errEl = doc.createElement("div");
+          errEl.className = "lh-coding-runner-status lh-coding-runner-status--error";
+          errEl.textContent = err instanceof Error ? err.message : String(err);
+          outputPanel.append(errEl);
+        }
+      } finally {
+        if (!disposed) {
+          runBtn.disabled = !active;
+          runBtn.textContent = "Run tests";
+        }
+      }
+    });
+    container.append(runnerBar, inspectPanel, outputPanel);
+  }
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     props.signal.removeEventListener("abort", dispose);
+    runnerBar?.remove();
+    inspectPanel?.remove();
+    outputPanel?.remove();
     editor.dispose();
   };
   if (props.signal.aborted) dispose();
@@ -135,6 +230,8 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps): Plugin
       if (disposed) return;
       active = next.active;
       editor.update(codeFromAnswer(next.answer), active);
+      const btn = runnerBar?.querySelector<HTMLButtonElement>(".lh-coding-runner-btn--primary");
+      if (btn) btn.disabled = !active;
     },
     focus() { if (!disposed && active) editor.view.focus(); },
     handleKeyDown(key) {
@@ -147,16 +244,16 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps): Plugin
   };
 }
 
-export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionEditorProps<CodingQuestionPayload>): PluginQuestionEditorHandle {
-  return mountCodeEditor(container, props);
+export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionEditorProps<CodingQuestionPayload>, onDryRun?: DryRunFn): PluginQuestionEditorHandle {
+  return mountCodeEditor(container, props, onDryRun);
 }
 
 /** Adapt only the public controlled-state vocabulary; no fabricated question identity. */
-export function mountSubmissionEditor(container: HTMLElement, props: PluginProblemEditorProps<CodingPayload>): PluginProblemEditorHandle {
+export function mountSubmissionEditor(container: HTMLElement, props: PluginProblemEditorProps<CodingPayload>, onDryRun?: DryRunFn): PluginProblemEditorHandle {
   const handle = mountCodeEditor(container, {
     input: props.input, signal: props.signal, active: props.active,
     answer: props.submission, onChange: props.onChange,
-  });
+  }, onDryRun);
   return {
     ...handle,
     update(next) { handle.update({ answer: next.submission, active: next.active }); },

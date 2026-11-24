@@ -9,6 +9,7 @@ import { LiveToolCard } from "@/components/artifacts/live-tool-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 import { DispatchCard } from "@/components/artifacts/dispatch-card";
 import { JobsContext } from "@/components/jobs-context";
+import { ChatActionsContext } from "@/components/chat";
 
 /** The Markdown dispatch uses this same exclusive built-in language. */
 export const BUILTIN_MERMAID_LANGUAGE = "mermaid";
@@ -26,6 +27,7 @@ function RendererMount({ registration, mount, label, fallback }: {
 	fallback: ReactNode;
 }) {
 	const { manager } = usePlugins();
+	const chatActions = useContext(ChatActionsContext);
 	const container = useRef<HTMLDivElement>(null);
 	const [failure, setFailure] = useState<{ mount: PluginMount; error: string }>();
 	const failed = failure?.mount === mount;
@@ -34,7 +36,20 @@ function RendererMount({ registration, mount, label, fallback }: {
 		return manager.mountRenderer(registration, mount, container.current, error => setFailure({ mount, error }));
 	}, [manager, registration, mount]);
 	if (!manager || failed) return <>
-		{failed && <p role="alert" className="text-xs text-destructive">{label}: {failure.error}</p>}
+		{failed && (
+			<div role="alert" className="my-1 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+				<span>{label}: {failure.error}</span>
+				{chatActions && (
+					<button
+						type="button"
+						onClick={() => chatActions.sendText(`The ${label} failed to render with error: ${failure.error}. Please fix the diagram/notation.`)}
+						className="rounded-md border border-destructive/40 px-2 py-0.5 text-[11px] font-medium hover:bg-destructive/15"
+					>
+						Report to teacher
+					</button>
+				)}
+			</div>
+		)}
 		{fallback}
 	</>;
 	return <div ref={container} data-plugin-renderer={label} className="min-w-0" />;

@@ -20,11 +20,20 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown };
+	const body = (await req.json().catch(() => ({}))) as {
+		title?: unknown;
+		kind?: unknown;
+		graphContext?: unknown;
+		practiceScope?: unknown;
+	};
 	const title = typeof body.title === "string" ? body.title : "";
-	// Practice sessions (owner, 2026-10-04): kind "practice" marks the
-	// record — the practice agent + its tools from turn 1, no extraction.
-	const kind = body.kind === "practice" ? ("practice" as const) : undefined;
+	// Practice & Feynman Teach-Back sessions (v0.8): kind marks the record.
+	const kind =
+		body.kind === "practice"
+			? ("practice" as const)
+			: body.kind === "teachback"
+				? ("teachback" as const)
+				: undefined;
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
 	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
 	// thinking level from birth — stamped verbatim from the STRONG slot,
@@ -47,18 +56,29 @@ export async function POST(req: Request) {
 	// The picks carry their own name/statement (what the learner saw at
 	// pick time); the chains derive from the CURRENT graph snapshot.
 	const rawPicks = (body.graphContext as { propositions?: unknown } | undefined)?.propositions;
-	const picks: GraphContextPick[] = Array.isArray(rawPicks)
+	const scopeIds = Array.isArray(body.practiceScope)
+		? body.practiceScope.filter((id): id is string => typeof id === "string" && id.trim().length > 0).slice(0, 64)
+		: [];
+	let picks: GraphContextPick[] = Array.isArray(rawPicks)
 		? rawPicks
 				.filter(
-						(p): p is GraphContextPick =>
-							typeof p === "object" &&
-							p !== null &&
-							typeof (p as GraphContextPick).id === "string" &&
-							typeof (p as GraphContextPick).name === "string" &&
-							typeof (p as GraphContextPick).statement === "string",
-					)
-					.slice(0, 64)
-			: [];
+					(p): p is GraphContextPick =>
+						typeof p === "object" &&
+						p !== null &&
+						typeof (p as GraphContextPick).id === "string" &&
+						typeof (p as GraphContextPick).name === "string" &&
+						typeof (p as GraphContextPick).statement === "string",
+				)
+				.slice(0, 64)
+		: [];
+	if (picks.length === 0 && scopeIds.length > 0) {
+		const graph = getGraph(stores.graphStore);
+		const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+		picks = scopeIds
+			.map((id) => byId.get(id))
+			.filter((n): n is NonNullable<typeof n> => n !== undefined)
+			.map((n) => ({ id: n.id, name: n.name, statement: n.statement }));
+	}
 	if (picks.length > 0) {
 		const graph = getGraph(stores.graphStore);
 		const byId = new Map(graph.nodes.map((n) => [n.id, n]));

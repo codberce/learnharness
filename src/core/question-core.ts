@@ -468,6 +468,8 @@ export interface QuestionAnswerData {
 	/** Host-owned explicit image channels; never inferred from text or paths. */
 	images?: PluginSubmissionImages;
 	confidence?: number; // quiz only: the learner's stated probability (0-100, raw) that his selected answer is correct — never sent on "I don't know" (owner, 2026-10-01)
+	/** True when the learner actively interacted with the confidence slider (v0.8 calibration hygiene). */
+	confidenceTouched?: boolean;
 	correct?: boolean; // quiz only
 	correctIndices?: number[]; // quiz only (rendering)
 	committed?: string; // explain only (rendering): the model's committed answer
@@ -495,6 +497,7 @@ export interface AnswerRequest {
 	thinking?: string; // the reasoning-on-the-question channel (was `note`)
 	readingThinking?: string; // the thinking-while-reading channel (check answers)
 	confidence?: number; // quiz only: 0-100 raw probability — 50 is a real coin flip, always sent (owner, 2026-10-01)
+	confidenceTouched?: boolean;
 }
 
 /** The confidence slider's snap stops (owner, 2026-10-01): raw probability
@@ -779,6 +782,7 @@ export function buildAnswer(qd: QuestionData, req: AnswerRequest, tool?: string)
 		// the dock snaps to the grid, the record accepts any integer.
 		if (!base.dontKnow && req.confidence !== undefined) {
 			base.confidence = Math.max(0, Math.min(100, Math.round(req.confidence)));
+			if (req.confidenceTouched !== undefined) base.confidenceTouched = req.confidenceTouched;
 		}
 	}
 	if (qd.kind === "explain") {

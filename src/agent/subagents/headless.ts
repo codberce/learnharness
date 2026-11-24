@@ -31,6 +31,8 @@ export interface DemoRunResult {
 	failedRequests: string[];
 	/** Value of the optional probe expression, when requested and successful. */
 	probeResult?: unknown;
+	/** Optional PNG screenshot captured after settling when requested. */
+	screenshotPng?: Buffer;
 	/** True when nothing above recorded anything. */
 	ok: boolean;
 }
@@ -41,6 +43,8 @@ export interface RunDemoOptions {
 	/** Optional JS expression evaluated in the page after settling; its value
 	 * is returned to the builder so it can assert on internal state. */
 	probe?: string;
+	/** Capture a PNG screenshot after settling for visual verification. */
+	screenshot?: boolean;
 }
 
 export interface RenderSvgOptions {
@@ -408,6 +412,7 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 	const failedRequests: string[] = [];
 	let probeResult: unknown;
 	let probed = false;
+	let screenshotPng: Buffer | undefined;
 
 	const onConsole = (msg: import("puppeteer-core").ConsoleMessage) => {
 		if (msg.type() === "error") consoleErrors.push(msg.text());
@@ -430,6 +435,14 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 				}
 				probed = true;
 			}
+			if (opts.screenshot && typeof page.screenshot === "function") {
+				try {
+					const raw = await page.screenshot({ type: "png", fullPage: false });
+					screenshotPng = Buffer.from(raw);
+				} catch {
+					/* screenshot capture is best-effort */
+				}
+			}
 		} catch (err) {
 			if (err instanceof IsolatedPageCleanupError) throw err;
 			pageErrors.push(err instanceof Error ? err.message : String(err));
@@ -447,6 +460,7 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 		pageErrors,
 		failedRequests,
 		...(probed ? { probeResult } : {}),
+		...(screenshotPng ? { screenshotPng } : {}),
 		ok: consoleErrors.length === 0 && pageErrors.length === 0 && failedRequests.length === 0,
 	};
 }

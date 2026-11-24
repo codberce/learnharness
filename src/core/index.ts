@@ -112,3 +112,5 @@ export type * from "./plugin-tree.ts";
 export * from "./plugin-agents.ts";
 export * from "./epistemic-state.ts";
 export * from "./calibration.ts";
+export * from "./derivation.ts";
+export * from "./textbook-compiler.ts";

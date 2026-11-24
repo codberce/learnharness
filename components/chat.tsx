@@ -45,6 +45,7 @@ import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
 import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-steers";
 import { DictationBar, finishDictation, joinDictation, useDictation, type Dictation } from "@/components/dictation";
+import { ReadAloudButton } from "@/components/tts-button";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -69,7 +70,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, BookOpenIcon, DumbbellIcon, GitBranchIcon, GraduationCapIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -283,7 +284,7 @@ export function Chat({
 	/** The session kind (practice sessions, owner 2026-10-04): practice
 	 *  renders no phase chip (no probe→teach arc applies) and a Practice
 	 *  tag rides the header instead. */
-	kind?: "teach" | "practice";
+	kind?: "teach" | "practice" | "teachback";
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
 	 * (navigated away mid-turn, returned while in flight). */
@@ -867,6 +868,13 @@ export function Chat({
 				const prompt = initialPrompt || entry?.text; // Legacy links still work.
 				if (!initialPromptOwed(initialMessages, prompt)) {
 					if (initialMessages.some(m => m.role === "user" || m.role === "assistant")) clearOpeningPrompt(chatId);
+					try {
+						const prefill = sessionStorage.getItem(`lh:prefill:${chatId}`);
+						if (prefill) {
+							sessionStorage.removeItem(`lh:prefill:${chatId}`);
+							applyText(prefill);
+						}
+					} catch {}
 					return;
 				}
 				openingDraftRef.current = prompt!;
@@ -1738,9 +1746,56 @@ export function Chat({
 					{/* Practice (owner, 2026-10-04): the coverage ring hides —
 				    practice never extracts, so an ever-filling ring with no
 				    run behind it would lie. */}
-					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
-					{/* Practice sessions: no phase arc — a quiet Practice tag
-					    instead of the phase chip. */}
+					{kind !== "practice" && kind !== "teachback" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
+					<Hint label="Compile session into Markdown textbook chapter" side="bottom">
+						<button
+							type="button"
+							data-testid="compile-notes-btn"
+							onClick={async (e) => {
+								blurAfterPointerClick(e);
+								try {
+									const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/compile-notes`);
+									if (!res.ok) return;
+									const data = (await res.json()) as { filename?: string; markdown?: string };
+									if (!data.markdown) return;
+									const blob = new Blob([data.markdown], { type: "text/markdown;charset=utf-8" });
+									const url = URL.createObjectURL(blob);
+									const a = document.createElement("a");
+									a.href = url;
+									a.download = data.filename ?? "chapter-notes.md";
+									a.click();
+									URL.revokeObjectURL(url);
+								} catch {}
+							}}
+							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/80 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+						>
+							<BookOpenIcon className="size-3" aria-hidden />
+							<span className="hidden md:inline">Notes</span>
+						</button>
+					</Hint>
+					<Hint label="Fork this session into a new exploratory branch" side="bottom">
+						<button
+							type="button"
+							data-testid="branch-session-btn"
+							onClick={async (e) => {
+								blurAfterPointerClick(e);
+								try {
+									const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/branch`, {
+										method: "POST",
+										headers: { "content-type": "application/json" },
+										body: JSON.stringify({}),
+									});
+									const body = (await res.json()) as { id?: string };
+									if (res.ok && body.id) router.push(`/chat/${body.id}`);
+								} catch {}
+							}}
+							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/80 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+						>
+							<GitBranchIcon className="size-3" aria-hidden />
+							<span className="hidden md:inline">Branch</span>
+						</button>
+					</Hint>
+					{/* Practice / Teach-Back sessions: quiet mode tag instead of phase chip. */}
 					{kind === "practice" ? (
 						<span
 							data-testid="phase-chip"
@@ -1750,6 +1805,16 @@ export function Chat({
 						>
 							<DumbbellIcon className="size-3" />
 							Practice
+						</span>
+					) : kind === "teachback" ? (
+						<span
+							data-testid="phase-chip"
+							data-phase="teachback"
+							aria-hidden="true"
+							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-emerald-400"
+						>
+							<GraduationCapIcon className="size-3" />
+							Teach-Back
 						</span>
 					) : (
 						<PhaseChip phase={phases.at(-1) ?? "probe"} />
@@ -1984,6 +2049,18 @@ export function Chat({
 												}
 											})}
 										</MessageContent>
+										{m.role === "assistant" && !busy && (() => {
+											const spokenText = m.parts
+												.flatMap((p) => (p.type === "text" && "text" in p && typeof p.text === "string" ? [p.text] : []))
+												.join("\n\n")
+												.trim();
+											if (!spokenText) return null;
+											return (
+												<div className="mt-1 flex items-center gap-1 opacity-70 transition-opacity hover:opacity-100">
+													<ReadAloudButton text={spokenText} />
+												</div>
+											);
+										})()}
 										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
 									</Message>
 									)}
@@ -2217,7 +2294,15 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
+				{planOpen && (
+					<PlanPopup
+						messages={messages}
+						onClose={() => setPlanOpen(false)}
+						onRevisitNode={(node) => {
+							void prepareText(`Let's revisit the plan step "${node.title}". Can we review its core derivation and check my understanding?`);
+						}}
+					/>
+				)}
 				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover
