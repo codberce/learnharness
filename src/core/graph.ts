@@ -310,43 +310,39 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 		else bucket.push(line);
 	}
 
-	// Ancestry over the FULL chain set: every node id reachable as a
-	// premise behind an id (A⟹X makes A an ancestor of X; [X,C]⟹Y makes
-	// both A and C ancestors of Y). Memoized walk, cycle-guarded (a cycle
-	// cannot be minted by the extractor — a premise equal to the
-	// conclusion is refused — but the walk stays honest if one ever lands).
-	const premisesOf = new Map<string, string[][]>();
-	for (const line of lines) {
-		const bucket = premisesOf.get(line.conclusion);
-		if (bucket === undefined) premisesOf.set(line.conclusion, [line.premises]);
-		else bucket.push(line.premises);
+	// Logical chains (deduplicated by chainKey) for sound conjunctive Horn-clause
+	// forward derivation: starting from a candidate chain's premises, derive every
+	// proposition entailed by other chains (excluding chains concluding the target
+	// itself) only when ALL premises of a chain are already derived.
+	const allLogicalChains: Array<{ premises: string[]; conclusion: string }> = [];
+	for (const bucket of groups.values()) {
+		const head = bucket[0]!;
+		allLogicalChains.push({ premises: head.premises, conclusion: head.conclusion });
 	}
-	const ancestryMemo = new Map<string, Set<string>>();
-	const ancestry = (id: string, visiting: Set<string>): Set<string> => {
-		const memo = ancestryMemo.get(id);
-		if (memo !== undefined) return memo;
-		const out = new Set<string>();
-		if (visiting.has(id)) return out;
-		visiting.add(id);
-		for (const premises of premisesOf.get(id) ?? []) {
-			for (const premise of premises) {
-				out.add(premise);
-				for (const ancestor of ancestry(premise, visiting)) out.add(ancestor);
+	const forwardClosure = (initialPremises: readonly string[], excludeConclusion: string): Set<string> => {
+		const derived = new Set<string>(initialPremises);
+		let changed = true;
+		while (changed) {
+			changed = false;
+			for (const chain of allLogicalChains) {
+				if (chain.conclusion === excludeConclusion || derived.has(chain.conclusion)) continue;
+				if (chain.premises.every((p) => derived.has(p))) {
+					derived.add(chain.conclusion);
+					changed = true;
+				}
 			}
 		}
-		visiting.delete(id);
-		ancestryMemo.set(id, out);
-		return out;
+		return derived;
 	};
 
 	// Per conclusion: greedy in (premiseCount, createdAt, key).
 	const byConclusion = new Map<
 		string,
-		Array<{ key: string; premises: string[]; createdAt: string }>
+		Array<{ key: string; conclusion: string; premises: string[]; createdAt: string }>
 	>();
 	for (const [key, bucket] of groups) {
 		const head = bucket[0]!; // the representative — its premises stand
-		const entry = { key, premises: head.premises, createdAt: head.createdAt };
+		const entry = { key, conclusion: head.conclusion, premises: head.premises, createdAt: head.createdAt };
 		const list = byConclusion.get(head.conclusion);
 		if (list === undefined) byConclusion.set(head.conclusion, [entry]);
 		else list.push(entry);
@@ -362,17 +358,17 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 		const kept: typeof candidates = [];
 		for (const candidate of candidates) {
 			const candidateSet = new Set(candidate.premises);
+			let derivedCache: Set<string> | null = null;
 			const redundant = kept.some((k) => {
 					// Rule 1 — prefer-fewest-premises: strict subset (equal keys are
 					// grouped, so a kept ⊆ candidate with fewer premises is strict).
 					if (k.premises.every((p) => candidateSet.has(p))) return true;
-					// Rule 2 — ancestry-cover: every candidate premise is a kept
-					// premise, or reachable behind one.
-					const covered = new Set(k.premises);
-					for (const p of k.premises) {
-						for (const ancestor of ancestry(p, new Set())) covered.add(ancestor);
-					}
-					return candidate.premises.every((p) => covered.has(p));
+					// Rule 2 — sound conjunctive subsumption: candidate's premises
+					// jointly derive every premise of the kept chain via intermediate
+					// chains (e.g. [A,B]⟹X and [X,C]⟹Y subsume [A,B,C]⟹Y, without
+					// falsely dropping stronger direct proofs like [A]⟹Y).
+					derivedCache ??= forwardClosure(candidate.premises, candidate.conclusion);
+					return k.premises.every((p) => derivedCache!.has(p));
 			});
 			if (redundant) droppedKeys.add(candidate.key);
 			else kept.push(candidate);

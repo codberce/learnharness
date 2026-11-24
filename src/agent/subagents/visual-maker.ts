@@ -11,8 +11,38 @@ import type { VisualResult } from "../../core/contracts.ts";
 import type { LearnerImage } from "../tools/learner-image.ts";
 import type { PdfFigureImage, PdfFigureSource } from "../tools/pdf-figure.ts";
 import { embedLearnerImage, LEARNER_IMAGE_HREF } from "../../core/learner-image-svg.ts";
+import { parseHTML } from "linkedom";
 import { annotationPlacementProblem } from "./annotation-svg.ts";
 import { getHeadless, type HeadlessApi } from "./headless.ts";
+
+/** Safety check for standalone (non-annotation) SVGs: forbids active XSS vectors
+ *  while letting ordinary SVG syntax errors reach render_svg for model repair. */
+export function standaloneSvgProblem(svg: string): string | null {
+	const trimmed = svg.trim();
+	if (!trimmed.includes("<svg")) {
+		return "expected a complete <svg>…</svg> document";
+	}
+	if (/<!doctype/i.test(trimmed) || /<\?xml-stylesheet/i.test(trimmed)) {
+		return "standalone SVG must not contain DOCTYPE or xml-stylesheet directives";
+	}
+	const { document } = parseHTML(`<!doctype html><html><body>${trimmed}</body></html>`);
+	const root = document.querySelector("svg");
+	if (!root) return null;
+	if (root.querySelector("script, foreignObject, iframe, object, embed")) {
+		return "standalone SVG must not contain <script>, <foreignObject>, or embedded active elements";
+	}
+	for (const el of [root, ...Array.from(root.querySelectorAll("*"))]) {
+		for (const attr of Array.from(el.attributes ?? [])) {
+			const name = attr.name.toLowerCase();
+			const val = (attr.value ?? "").trim().toLowerCase();
+			if (name.startsWith("on")) return `standalone SVG must not contain event handler attribute "${attr.name}"`;
+			if ((name === "href" || name === "xlink:href") && /^javascript:/i.test(val)) {
+				return "standalone SVG must not contain javascript: links";
+			}
+		}
+	}
+	return null;
+}
 
 /**
  * The visual-maker sub-agent (vision §2.5): authors ONE precise SVG from a
@@ -206,12 +236,10 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	const headless = opts.headless ?? getHeadless();
 	const brief = input.brief.trim() || "(no brief)";
 	const pdf = input.pdf;
-	const maxIterations = opts.maxIterations;
+	const maxIterations = opts.maxIterations ?? 40;
 
-	const reason = headless.unavailableReason();
-	if (reason) {
-		return { svg: "", notes: `FAILED: ${reason}` };
-	}
+	// SVG rasterization (@resvg/resvg-js) and PDF figure cropping (pdfjs + Skia)
+	// run natively in-process without Chrome/Electron — do not gate on Chrome availability.
 
 	const tools = createVisualTools({ pdf: Boolean(pdf) });
 	const toolDeclarations = Object.values(tools);
@@ -268,10 +296,9 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	/** Render-only embedding; persisted SVGs keep the small placeholder. */
 	const embed = (svg: string): string => learnerImage ? embedLearnerImage(svg, learnerImage) : svg;
 	const render = (svg: string) => headless.renderSvg(embed(svg), learnerImage ? { nativeOnly: true } : undefined);
-	/** Image mode: the problem with an SVG that doesn't place the picture
-	 *  exactly once (null = fine, and always fine without an image). */
+	/** Image mode: check annotation placement; standalone mode: check SVG safety & structure. */
 	const placementProblem = (svg: string): string | null => {
-		if (!learnerImage) return null;
+		if (!learnerImage) return standaloneSvgProblem(svg);
 		return annotationPlacementProblem(svg, learnerImage.width, learnerImage.height);
 	};
 	let currentSvg: string | null = null;

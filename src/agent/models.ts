@@ -183,8 +183,10 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 		// requests re-resolve thinking against their current metadata below.
 		streamFn: (requestModel, context, options) => {
 			// Read the slot preference for every operation, not just engine creation.
-			// Unset adds NOTHING: native defaults/env and explicit caller options survive.
-			const retention = cacheRetention?.();
+			// Explicit caller options (e.g. one-shot compaction forcing "none") win
+			// over the slot default; unset adds NOTHING so native defaults survive.
+			const explicitRetention = (options as { cacheRetention?: CacheRetention } | undefined)?.cacheRetention;
+			const retention = explicitRetention !== undefined ? explicitRetention : cacheRetention?.();
 			const requestOptions = {
 				...options,
 				...(retention !== undefined ? { cacheRetention: retention } : {}),

@@ -71,6 +71,13 @@ async function subagentSummarizer(prompt: string, engine: PiEngine): Promise<{ s
 		totalTokens: 0,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	};
+	// One-shot summarization never reuses its unique prompt prefix — disable
+	// long/paid cache writes so a session on `long` (1h, 2x write cost) does
+	// not pay extra for a single-use summary call.
+	const oneShotEngine: PiEngine = {
+		...engine,
+		streamFn: (m, c, o) => engine.streamFn(m, c, { ...o, cacheRetention: "none" }),
+	};
 	const { text, newMessages } = await runSubagent([], {
 		// The engine override is always present (the chat's own conversation
 		// engine — owner ruling), so the role label never resolves an
@@ -78,7 +85,7 @@ async function subagentSummarizer(prompt: string, engine: PiEngine): Promise<{ s
 		// for a one-shot text job (the cast documents the dead path).
 		role: "researcher" as never,
 		prompt,
-		engine,
+		engine: oneShotEngine,
 		systemPrompt: SUMMARIZER_SYSTEM_PROMPT,
 		// Operational work for the foreground conversation, not a worker task.
 		bypassWorkerRequestAdmission: true,
@@ -230,17 +237,16 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	const summaryMessages = priorSummary
 		? span.filter((m) => m.role !== "custom" || m.customType !== "compaction")
 		: span;
-	const spanText = serializeForSummary(summaryMessages);
-	const fullSpan = priorSummary ? `[SYSTEM NOTE — prior compaction summary, still authoritative where not superseded]\n${priorSummary}\n\n${spanText}` : spanText;
-
-	const prompt = buildCompactionPrompt({
-		spanText: fullSpan,
-		planTreeText: planTreeToText(record.tree, messages),
-		kind: deps.kind,
-	});
-
 	emit("compaction-changed", { chatId, running: true });
 	try {
+		const spanText = serializeForSummary(summaryMessages);
+		const fullSpan = priorSummary ? `[SYSTEM NOTE — prior compaction summary, still authoritative where not superseded]\n${priorSummary}\n\n${spanText}` : spanText;
+
+		const prompt = buildCompactionPrompt({
+			spanText: fullSpan,
+			planTreeText: planTreeToText(record.tree, messages),
+			kind: deps.kind,
+		});
 		const summarize = deps.summarize ?? subagentSummarizer;
 		const { summary, usage } = await summarize(prompt, deps.engine);
 		const trimmed = summary.trim();

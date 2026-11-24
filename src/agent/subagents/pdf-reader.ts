@@ -168,7 +168,7 @@ export async function runPdfReaderAgent(
 	input: PdfReaderInput,
 	opts: PdfReaderOptions = {},
 ): Promise<PdfResult> {
-	const maxIterations = opts.maxIterations;
+	const maxIterations = opts.maxIterations ?? 40;
 	let pdfPath = input.path;
 	let openError: string | null;
 	// Source denial is an ordinary upfront PDF failure, before parsing,
@@ -214,6 +214,17 @@ export async function runPdfReaderAgent(
 	let finalText = "";
 	let nudged = false;
 	let captureError: unknown;
+	let knownPageCount: number | undefined;
+	const resolvePageCount = async (): Promise<number | undefined> => {
+		if (knownPageCount !== undefined) return knownPageCount;
+		try {
+			const info = await pdfInfo(pdfPath);
+			knownPageCount = info.page_count;
+		} catch {
+			// Best-effort — falls back to heading parsing below.
+		}
+		return knownPageCount;
+	};
 
 	try {
 		for (let iteration = 0; maxIterations === undefined || iteration < maxIterations; iteration++) {
@@ -266,16 +277,37 @@ export async function runPdfReaderAgent(
 				try {
 					if (call.name === "pdf_info") {
 						opts.onActivity?.("pdf_info: triaging");
-						const r = await pdfInfoText(pdfPath);
-						toolResults.push(toolText(call.id, call.name, String(r)));
+						const info = await pdfInfo(pdfPath);
+						knownPageCount = info.page_count;
+						const r = [
+							`File: ${info.path}`,
+							`Pages: ${info.page_count} (mean text length/page: ${info.mean_text_length})`,
+							...info.pages.map(
+								(p) =>
+									`p${p.page}: len=${p.text_length} img=${p.image_count} math=${p.math_density.toFixed(2)}`,
+							),
+						].join("\n");
+						toolResults.push(toolText(call.id, call.name, r));
 					} else if (call.name === "pdf_extract") {
 						const spec = String(args.pages ?? "all");
 						opts.onActivity?.(`pdf_extract: ${spec}`);
 						const r = await pdfExtractText(pdfPath, spec);
 						toolResults.push(toolText(call.id, call.name, String(r)));
-						for (const p of specNumbers(spec, Infinity)) {
-							consulted.add(p);
-							read.add(p);
+						const total = spec.trim().toLowerCase() === "all" ? await resolvePageCount() : knownPageCount;
+						const extractedPages = specNumbers(spec, Infinity, total);
+						if (extractedPages.length > 0) {
+							for (const p of extractedPages) {
+								consulted.add(p);
+								read.add(p);
+							}
+						} else {
+							for (const match of String(r).matchAll(/===\s*Page\s+(\d+)\s*===/gi)) {
+								const pg = parseInt(match[1]!, 10);
+								if (Number.isFinite(pg) && pg >= 1) {
+									consulted.add(pg);
+									read.add(pg);
+								}
+							}
 						}
 					} else if (call.name === "pdf_search") {
 						const query = String(args.query ?? "");
@@ -297,7 +329,8 @@ export async function runPdfReaderAgent(
 					} else if (call.name === "pdf_render") {
 						const spec = String(args.pages ?? "1");
 						const dpi = numOr(args.dpi, 150);
-						const wanted = specNumbers(spec, RENDER_BATCH_CAP);
+						const total = spec.trim().toLowerCase() === "all" ? await resolvePageCount() : knownPageCount;
+						const wanted = specNumbers(spec, RENDER_BATCH_CAP, total);
 						opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi`);
 						const pages = await headless.renderPdfPages(pdfPath, wanted, { dpi });
 						const processed: { page: number; image: ProcessImageResult }[] = [];
@@ -377,11 +410,20 @@ export async function runPdfReaderAgent(
 
 // ─── small helpers ───────────────────────────────────────────────────────────
 
-/** Parse a page spec into concrete page numbers, capped. */
-function specNumbers(spec: string, cap: number): number[] {
-	// total = Infinity: bounds come from the document at execution time; the
-	// cap alone protects the batch.
-	const parts = spec.trim().toLowerCase() === "all" ? [`${cap}`] : spec.split(",");
+/** Parse a page spec into concrete page numbers, capped. Exported for tests. */
+export function specNumbers(spec: string, cap: number, totalPages?: number): number[] {
+	const trimmed = spec.trim().toLowerCase();
+	if (trimmed === "all") {
+		const limit = Number.isFinite(totalPages) && (totalPages ?? 0) > 0
+			? Math.min(totalPages!, cap)
+			: Number.isFinite(cap) && cap > 0
+				? cap
+				: 0;
+		const out: number[] = [];
+		for (let pg = 1; pg <= limit; pg++) out.push(pg);
+		return out;
+	}
+	const parts = spec.split(",");
 	const out = new Set<number>();
 	for (const part of parts) {
 		const p = part.trim();

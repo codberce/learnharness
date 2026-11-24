@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
+import { healToolRecord } from "./heal.ts";
 import { safeFetch } from "./safe-fetch.ts";
 // The search-hit shape lives in the core port since the search wave
 // (2026-09-20); this alias keeps callers churn-free.
@@ -51,12 +52,18 @@ function truncate(text: string): string {
 	return `${text.slice(0, MAX_CONTENT_CHARS)}\n\n[Truncated at ${MAX_CONTENT_CHARS} characters]`;
 }
 
-/** Jina Reader fallback for JS-rendered pages (no deps — plain fetch). */
-async function fetchViaJina(url: string): Promise<string | null> {
+function combineSignals(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+	const timeout = AbortSignal.timeout(timeoutMs);
+	return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+/** Jina Reader fallback for JS-rendered pages (opt-in only — disabled by default
+ *  so URLs/query strings are never silently leaked to a third-party proxy). */
+async function fetchViaJina(url: string, signal?: AbortSignal): Promise<string | null> {
 	try {
 		const res = await fetch(`https://r.jina.ai/${url}`, {
 			headers: { Accept: "text/markdown", "X-No-Cache": "true" },
-			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+			signal: combineSignals(FETCH_TIMEOUT_MS, signal),
 		});
 		if (!res.ok) return null;
 		const content = await res.text();
@@ -80,14 +87,14 @@ function htmlToMarkdown(html: string): { title: string; content: string } | null
 	return { title: article.title ?? "", content: markdown };
 }
 
-async function fetchAndExtract(url: string): Promise<string> {
+async function fetchAndExtract(url: string, opts: { signal?: AbortSignal; allowJinaFallback?: boolean } = {}): Promise<string> {
 	const resp = await safeFetch(url, {
 		headers: {
 			"User-Agent": USER_AGENT,
 			Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 			"Accept-Language": "en-US,en;q=0.9",
 		},
-		signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+		signal: combineSignals(FETCH_TIMEOUT_MS, opts.signal),
 	});
 	if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
 
@@ -116,9 +123,13 @@ async function fetchAndExtract(url: string): Promise<string> {
 		const header = extracted.title ? `# ${extracted.title}\n\n${sourceLine}\n\n---\n\n` : `${sourceLine}\n\n---\n\n`;
 		return header + truncate(extracted.content);
 	}
-	// Readability failed — likely JS-rendered. Try Jina Reader.
-	const jina = await fetchViaJina(url);
-	if (jina) return truncate(jina);
+	// Readability failed — likely JS-rendered. Only contact Jina Reader when
+	// explicitly opted in via settings/env (never silently leak URLs).
+	const allowJina = opts.allowJinaFallback ?? process.env.LH_ALLOW_JINA_FALLBACK === "1";
+	if (allowJina) {
+		const jina = await fetchViaJina(url, opts.signal);
+		if (jina) return truncate(jina);
+	}
 	throw new Error("Could not extract readable content (the page may be JavaScript-rendered)");
 }
 
@@ -135,8 +146,11 @@ const webFetchInput = Type.Object({
 	url: Type.String({ description: "The URL to fetch" }),
 });
 
-export function createWebTools(search: () => SearchProvider | null): Record<string, AgentTool<any>> {
-	return {
+export function createWebTools(
+	search: () => SearchProvider | null,
+	opts: { allowJinaFallback?: () => boolean } = {},
+): Record<string, AgentTool<any>> {
+	return healToolRecord({
 		web_search: {
 			name: "web_search",
 			label: "web_search",
@@ -164,9 +178,9 @@ export function createWebTools(search: () => SearchProvider | null): Record<stri
 			label: "web_fetch",
 			description:
 				"Fetch a web page and extract its readable content as markdown (Readability). " +
-				"Handles HTML pages and plain text; JS-rendered pages fall back to a reader service.",
+				"Handles HTML pages and plain text.",
 			parameters: webFetchInput,
-			execute: serverExecute("web_fetch", webFetchInput, async ({ url }): Promise<string> => {
+			execute: serverExecute("web_fetch", webFetchInput, async ({ url }, ctx): Promise<string> => {
 				try {
 					const parsed = new URL(url);
 					// URL.protocol carries a TRAILING COLON ("https:", WHATWG) — the
@@ -179,13 +193,13 @@ export function createWebTools(search: () => SearchProvider | null): Record<stri
 					return `web_fetch failed: invalid URL "${url}"`;
 				}
 				try {
-					return await fetchAndExtract(url);
+					return await fetchAndExtract(url, { signal: ctx.signal, allowJinaFallback: opts.allowJinaFallback?.() });
 				} catch (err) {
 					return `web_fetch failed for ${url}: ${err instanceof Error ? err.message : String(err)}`;
 				}
 			}),
 		},
-	};
+	});
 }
 
 /** The provider-less backstop (tests pin the shape with it; the runner

@@ -59,13 +59,14 @@ export interface PracticeToolContext {
  *  this closure — the intra-turn truth the record cannot hold yet. */
 export interface PracticeGate {
 	problemActive: boolean;
+	concludedThisTurn?: boolean;
 }
 
 /** Seed the turn's gate from the record (result-aware activeProblemOf —
  *  only a cleanly-posed problem counts). */
 export function createPracticeGate(ctx: PracticeToolContext): PracticeGate {
 	const record = ctx.chatStore.getChat(ctx.chatId);
-	return { problemActive: record ? activeProblemOf(record.messages) !== null : false };
+	return { problemActive: record ? activeProblemOf(record.messages) !== null : false, concludedThisTurn: false };
 }
 
 // ─── problem: the pose ───────────────────────────────────────────────────────
@@ -122,6 +123,7 @@ export function problemTool(
 /** One synchronous admission for native AND plugin poses; no await can split the gate. */
 export function admitPracticeProblem(gate: PracticeGate, input: { target?: string[] }, graphNodes?: PracticeToolContext["graphNodes"], toolName = "problem") {
 	if (gate.problemActive) return invalidInputResult(toolName, ["a problem is already active — call conclude on it before posing the next one"]);
+	if (gate.concludedThisTurn) return invalidInputResult(toolName, ["you just concluded a problem in this turn — say your closing words and end your turn; wait for the learner's explicit go-ahead before posing the next problem"]);
 	if (graphNodes && input.target?.length) {
 		const list = graphNodes();
 		const unknown = input.target.filter(target => resolveTargetId(target, list) === null);
@@ -185,6 +187,7 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 				return invalidInputResult("conclude", ["no active problem to conclude — pose one first"]);
 			}
 			gate.problemActive = false;
+			gate.concludedThisTurn = true;
 			return concludeResult();
 		},
 	};

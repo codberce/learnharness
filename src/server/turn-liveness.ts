@@ -46,6 +46,7 @@ function owners(): Map<string, TurnOwner> {
 
 const inFlight = registry();
 const MAX_TURN_MS = 30 * 60_000;
+const MAX_PREPARING_MS = 10 * 60_000;
 
 /**
  * Mark a turn as starting. Returns false if one is already running for the
@@ -103,7 +104,9 @@ export function handoffTurn(chatId: string, owner: object): boolean {
 export function isTurnRunning(chatId: string): boolean {
 	const since = inFlight.get(chatId);
 	if (since === undefined) return false;
-	if (!owners().get(chatId)?.preparing && Date.now() - since > MAX_TURN_MS) {
+	const preparing = Boolean(owners().get(chatId)?.preparing);
+	const ttl = preparing ? MAX_PREPARING_MS : MAX_TURN_MS;
+	if (Date.now() - since > ttl) {
 		inFlight.delete(chatId);
 		owners().delete(chatId);
 		return false;

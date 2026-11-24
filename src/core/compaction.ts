@@ -332,7 +332,27 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
 	for (const m of messages) {
 		const role = (m as { role?: string }).role;
 		if (role === "user") {
-			lines.push(`[LEARNER] ${citationsToReadableText((m as { content: string }).content)}`);
+			const rawContent = (m as { content: unknown }).content;
+			let rendered = "";
+			if (typeof rawContent === "string") {
+				rendered = citationsToReadableText(rawContent);
+			} else if (Array.isArray(rawContent)) {
+				const parts: string[] = [];
+				let imageCount = 0;
+				for (const item of rawContent) {
+					if (item && typeof item === "object") {
+						const part = item as { type?: string; text?: string; mimeType?: string };
+						if (part.type === "text" && typeof part.text === "string" && part.text.trim()) {
+							parts.push(citationsToReadableText(part.text));
+						} else if (part.type === "image") {
+							imageCount++;
+							parts.push(`[Image attached${part.mimeType ? ` (${part.mimeType})` : ""}]`);
+						}
+					}
+				}
+				rendered = parts.join("\n") || (imageCount > 0 ? `[${imageCount} image(s) attached]` : "");
+			}
+			lines.push(`[LEARNER] ${rendered}`);
 		} else if (role === "assistant") {
 			const assistant = m as AssistantMessage;
 			const blocks: string[] = [];
@@ -346,7 +366,11 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
 		} else if (role === "toolResult") {
 			const result = m as ToolResultMessage;
 			const text = result.content
-				.map((c) => (c.type === "text" ? c.text : JSON.stringify(c)))
+				.map((c) => {
+					if (c.type === "text") return c.text;
+					if (c.type === "image") return `[Image${c.mimeType ? ` (${c.mimeType})` : ""}]`;
+					return JSON.stringify(c);
+				})
 				.join("\n");
 			lines.push(
 				`[RESULT for ${result.toolName}${result.isError ? " (error)" : ""}] ${

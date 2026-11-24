@@ -1,8 +1,10 @@
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
+import { isIP } from "node:net";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { isPublicAddress } from "../tools/safe-fetch.ts";
 import { standardFontsDir } from "./pdf-ops";
 import { svgImageSource } from "../../../lib/svg-image-source";
 
@@ -289,16 +291,25 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 	const result = await next;
 	if (result) return result.value;
 
-	// Chrome fallback: per-job launch, close on the way out (old semantics).
+	// Chrome fallback: per-job launch, close on the way out.
+	// Prefer Chromium's OS sandbox; only add --no-sandbox when explicitly opted
+	// in via env or running as root (or as a last-resort retry on restricted containers).
 	const puppeteer = (await import("puppeteer-core")).default;
 	const executablePath = resolveChromeExecutablePath();
-	const browser = await puppeteer.launch({
-		headless: true,
-		// Explicit path when we found one; otherwise let puppeteer resolve the
-		// system Chrome install itself via the "chrome" channel.
+	const baseArgs = ["--disable-gpu", "--disable-dev-shm-usage"];
+	const needsNoSandbox = process.env.LH_CHROME_NO_SANDBOX === "1" || process.getuid?.() === 0;
+	const launchOpts = (noSandbox: boolean) => ({
+		headless: true as const,
 		...(executablePath ? { executablePath } : { channel: "chrome" as const }),
-		args: ["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage"],
+		args: noSandbox ? [...baseArgs, "--no-sandbox"] : baseArgs,
 	});
+	let browser: import("puppeteer-core").Browser;
+	try {
+		browser = await puppeteer.launch(launchOpts(needsNoSandbox));
+	} catch (err) {
+		if (needsNoSandbox) throw err;
+		browser = await puppeteer.launch(launchOpts(true));
+	}
 	try {
 		const page = await browser.newPage();
 		return await fn(page);
@@ -315,11 +326,30 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 // included) are aborted while the page is loaded.
 
 const ISOLATED_PAGE_SCHEMES = new Set(["http:", "https:", "data:", "blob:", "about:"]);
+const BLOCKED_LOCAL_HOSTS = new Set(["localhost", "metadata", "metadata.google.internal", "host.docker.internal"]);
 
-/** Request filter for isolated pages (pure; exported for tests). */
+function isPrivateOrLocalHostname(hostname: string): boolean {
+	const host = hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+	if (!host) return true;
+	if (BLOCKED_LOCAL_HOSTS.has(host)) return true;
+	if (host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return true;
+	if (isIP(host) !== 0) return !isPublicAddress(host);
+	// Reject decimal/octal/hex numeric IP encodings (e.g. 2130706433 or 0x7f000001).
+	if (/^(0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(host)) return true;
+	return false;
+}
+
+/** Request filter for isolated pages (pure; exported for tests).
+ *  Blocks non-web schemes AND local/private/metadata network targets to prevent
+ *  SSRF from untrusted model-authored demo HTML during headless verification. */
 export function isIsolatedPageRequestAllowed(url: string): boolean {
 	try {
-		return ISOLATED_PAGE_SCHEMES.has(new URL(url).protocol);
+		const parsed = new URL(url);
+		if (!ISOLATED_PAGE_SCHEMES.has(parsed.protocol)) return false;
+		if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+			return !isPrivateOrLocalHostname(parsed.hostname);
+		}
+		return true;
 	} catch {
 		return false;
 	}
@@ -425,8 +455,17 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 
 function svgViewport(svg: string, opts: RenderSvgOptions): { width: number; height: number } {
 	if (opts.width && opts.height) return { width: opts.width, height: opts.height };
-	const width = Number(svg.match(/\bwidth\s*=\s*"?(\d+(?:\.\d+)?)/)?.[1]);
-	const height = Number(svg.match(/\bheight\s*=\s*"?(\d+(?:\.\d+)?)/)?.[1]);
+	// Match ONLY the opening <svg ...> tag so child elements like <rect width="100"> never shadow it.
+	const openTag = svg.match(/<svg\b[^>]*>/i)?.[0] ?? "";
+	let width = Number(openTag.match(/\bwidth\s*=\s*["']?(\d+(?:\.\d+)?)(?:px)?["']?/i)?.[1]);
+	let height = Number(openTag.match(/\bheight\s*=\s*["']?(\d+(?:\.\d+)?)(?:px)?["']?/i)?.[1]);
+	if (!(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0)) {
+		const vb = openTag.match(/\bviewBox\s*=\s*["']\s*[-+\d.]+\s+[-+\d.]+\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*["']/i);
+		if (vb) {
+			if (!(Number.isFinite(width) && width > 0)) width = Number(vb[1]);
+			if (!(Number.isFinite(height) && height > 0)) height = Number(vb[2]);
+		}
+	}
 	return {
 		width: Math.ceil(Number.isFinite(width) && width > 0 ? width : 900),
 		height: Math.ceil(Number.isFinite(height) && height > 0 ? height : 700),
