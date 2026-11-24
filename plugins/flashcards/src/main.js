@@ -349,7 +349,7 @@ export function activate(ctx) {
       else if (cleanupMessage && error.textContent === cleanupMessage) { error.textContent = ''; cleanupMessage = null; }
       updateGenerationButtons(); renderBatch(state.batch); tree.update(state, search.value);
       hasPracticeCards = state.propositions.some(p => !p.archived && p.cues.some(c => !c.deleted)); updateSelection();
-      dashboard.update(state.statistics);
+      dashboard.update(state.statistics, state.summary);
     }, signal);
     return () => { view.abort(); review.dispose(); tree.dispose(); dashboard.dispose(); root.remove(); };
   }

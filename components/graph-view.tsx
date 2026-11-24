@@ -70,9 +70,16 @@ import { useSourceDirectory } from "@/components/source-directory";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider } from "@/components/settings/controls";
-import Link from "next/link";
-import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
+import { ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, type EpistemicSnapshot, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
+import {
+	BridgeSynthesizerModal,
+	computeLensNodeStyle,
+	GraphCommandToolbar,
+	LassoSelectionBar,
+	NodeActionDrawerContent,
+	type GraphLens,
+} from "@/components/graph-command-drawer";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
@@ -139,10 +146,11 @@ type RenderSettings = GraphRenderSettings;
  * query is empty or matches its name or statement (case-insensitive).
  * Exported for tests; the visibility feed just consumes its verdict.
  */
-export function isNodeVisible(node: Pick<GraphNode, "name" | "statement">, query: string): boolean {
+export function isNodeVisible(node: Pick<GraphNode, "name" | "statement"> & { aliases?: string[] }, query: string): boolean {
 	const q = query.trim().toLowerCase();
 	if (!q) return true;
-	return node.name.toLowerCase().includes(q) || node.statement.toLowerCase().includes(q);
+	if (node.name.toLowerCase().includes(q) || node.statement.toLowerCase().includes(q)) return true;
+	return Array.isArray(node.aliases) && node.aliases.some((alias) => alias.toLowerCase().includes(q));
 }
 
 /** Search alone retains its existing behavior. With an active folder filter,
@@ -439,6 +447,7 @@ function GraphSettingsControl({
 	changeSettings: (update: (cur: RenderSettings) => RenderSettings) => void;
 }) {
 	const [open, setOpen] = useState(false);
+	const [showAdvancedPhysics, setShowAdvancedPhysics] = useState(false);
 	// Click anywhere outside (or Escape) closes the panel (2026-09-17) —
 	// the root wraps button + panel, so the toggle itself keeps working.
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -663,8 +672,39 @@ function GraphSettingsControl({
 						    anchor + its gray-out-able controls last. */}
 						<div className="mt-1.5 flex flex-col gap-1.5 border-t pt-1.5">
 							<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-								Physics
+								Layout Preset
 							</span>
+							<div className="grid grid-cols-3 gap-1">
+								{(
+									[
+										{ id: "off", label: "Free Web", patch: { depthMode: "off" as const, clusterPull: 0.25 } },
+										{ id: "vertical", label: "Vertical", patch: { depthMode: "vertical" as const, depthStrength: 0.45, clusterPull: 0.1 } },
+										{ id: "radial", label: "Radial", patch: { depthMode: "radial" as const, depthStrength: 0.45, clusterPull: 0.15 } },
+									] as const
+								).map((preset) => (
+									<button
+										key={preset.id}
+										type="button"
+										onClick={() => changeSettings((cur) => ({ ...cur, physics: { ...cur.physics, ...preset.patch } }))}
+										className={`rounded-md border px-1.5 py-1 text-[11px] font-medium transition-colors ${
+											physicsTuning.depthMode === preset.id
+												? "border-primary bg-primary/15 text-primary"
+												: "border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+										}`}
+									>
+										{preset.label}
+									</button>
+								))}
+							</div>
+							<button
+								type="button"
+								onClick={() => setShowAdvancedPhysics((v) => !v)}
+								className="mt-0.5 flex items-center justify-between text-[11px] text-muted-foreground hover:text-foreground"
+							>
+								<span>Advanced physics</span>
+								<span>{showAdvancedPhysics ? "Hide" : "Show"}</span>
+							</button>
+							{showAdvancedPhysics && (<>
 							<SettingSlider
 								label="Node repulsion"
 								min={0}
@@ -806,6 +846,7 @@ function GraphSettingsControl({
 										physics: { ...cur.physics, depthBaseRadius: fromSliderPosition(p, DEPTH_BASE_RADIUS_RANGE.min, DEPTH_BASE_RADIUS_RANGE.max) },
 									}))}
 							/>
+							</>)}
 						</div>
 					</div>
 				</div>
@@ -989,6 +1030,10 @@ export function GraphView({
 	const cardRef = useRef<HTMLDivElement | null>(null);
 	const { resolvedMode, colors } = useAppearance();
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
+	const [epistemic, setEpistemic] = useState<EpistemicSnapshot | null>(null);
+	const [lens, setLens] = useState<GraphLens>("session");
+	const [bridgesOpen, setBridgesOpen] = useState(false);
+	const [lassoIds, setLassoIds] = useState<ReadonlySet<string>>(() => new Set());
 	const [selected, setSelected] = useState<Selection | null>(null);
 	// The latest snapshot for the renderer's click callbacks (they are
 	// constructed once, so they read through this ref, never a closure).
@@ -1118,6 +1163,12 @@ export function GraphView({
 				if (!cancelled) setSnapshot(data);
 			})
 			.catch((err) => console.error("[graph] fetch failed:", err));
+		fetch("/api/epistemic")
+			.then((res) => (res.ok ? (res.json() as Promise<EpistemicSnapshot>) : null))
+			.then((data) => {
+				if (!cancelled && data) setEpistemic(data);
+			})
+			.catch(() => {});
 		return () => {
 			cancelled = true;
 		};
@@ -1411,6 +1462,10 @@ export function GraphView({
 						body: JSON.stringify(positions),
 					}).catch((err) => console.error("[graph] positions commit failed", err));
 				},
+				onLassoSelect: (nodeIds) => {
+					setSelected(null);
+					setLassoIds(new Set(nodeIds));
+				},
 			},
 			initialCamera,
 		);
@@ -1442,13 +1497,35 @@ export function GraphView({
 		const renderer = rendererRef.current;
 		const positions = posRef.current;
 		if (!renderer || !snapshot || snapshot.nodes.length === 0 || !positions) return;
+		let maxDegree = 0;
+		let minCreated = Infinity;
+		let maxCreated = -Infinity;
+		for (const n of snapshot.propositions) {
+			const e = epistemic?.nodes[n.id];
+			const deg = (e?.premiseLoad ?? 0) + (e?.downstreamCount ?? 0);
+			if (deg > maxDegree) maxDegree = deg;
+			const ts = Date.parse(n.createdAt);
+			if (Number.isFinite(ts)) {
+				if (ts < minCreated) minCreated = ts;
+				if (ts > maxCreated) maxCreated = ts;
+			}
+		}
+		if (!Number.isFinite(minCreated)) minCreated = 0;
+		if (!Number.isFinite(maxCreated)) maxCreated = 1;
+		const bounds = { maxDegree, minCreated, maxCreated };
+		const propById = new Map(snapshot.propositions.map((p) => [p.id, p]));
 		renderer.setData({
-			nodes: snapshot.nodes.map((n) => ({
-				id: n.id,
-				x: positions.get(n.id)?.x ?? 0,
-				y: positions.get(n.id)?.y ?? 0,
-				label: n.name,
-			})),
+			nodes: snapshot.nodes.map((n) => {
+				const prop = propById.get(n.id);
+				const visual = prop ? computeLensNodeStyle(lens, prop, epistemic?.nodes[n.id], bounds) : {};
+				return {
+					id: n.id,
+					x: positions.get(n.id)?.x ?? 0,
+					y: positions.get(n.id)?.y ?? 0,
+					label: n.name,
+					...visual,
+				};
+			}),
 			edges: snapshot.edges.map((e) => ({ from: e.from, to: e.to })),
 			logicalEdges: snapshot.logicalEdges.map((e) => ({ from: e.from, to: e.to })),
 			impLinks: snapshot.impLinks,
@@ -1463,7 +1540,15 @@ export function GraphView({
 			// Match the app typography (Geist via the body's stack).
 			fontFamily: getComputedStyle(document.body).fontFamily,
 		});
-	}, [snapshot, isEmpty, resolvedMode, colors]);
+	}, [snapshot, isEmpty, resolvedMode, colors, lens, epistemic]);
+
+	useEffect(() => {
+		rendererRef.current?.setSelectedId(selected?.node.id ?? null);
+	}, [selected, isEmpty]);
+
+	useEffect(() => {
+		rendererRef.current?.setSelectedIds(lassoIds);
+	}, [lassoIds, isEmpty]);
 
 	// Feed #2 — settings: just marks the frame dirty. No rebuild, no
 	// re-layout, no camera touch (the whole point of the new renderer).
@@ -1660,7 +1745,26 @@ export function GraphView({
 			))}
 			</div>
 
-			{selected && !isEmpty && (
+			{!isEmpty && (
+				<GraphCommandToolbar
+					lens={lens}
+					onLensChange={setLens}
+					onFitView={() => rendererRef.current?.fit()}
+					onOpenBridges={() => setBridgesOpen(true)}
+					epistemic={epistemic}
+				/>
+			)}
+			{!isEmpty && snapshot && (
+				<LassoSelectionBar
+					selectedIds={lassoIds}
+					nodes={snapshot.propositions}
+					onClear={() => setLassoIds(new Set())}
+					onMerged={() => setRefreshTick((t) => t + 1)}
+				/>
+			)}
+			<BridgeSynthesizerModal open={bridgesOpen} onClose={() => setBridgesOpen(false)} />
+
+			{selected && !isEmpty && snapshot && (
 				<div
 					ref={cardRef}
 					// Positioned imperatively in the layout effect above; hidden
@@ -1669,42 +1773,26 @@ export function GraphView({
 					// lh-no-drag: the card is placed anywhere on the canvas —
 					// when it lands in the top strip it must stay interactive
 					// over home.tsx's drag surface (2026-09-17).
-					className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-xl border bg-card p-4 text-left shadow-lg"
+					className="lh-no-drag absolute z-20 w-96 max-w-[calc(100%-1rem)] rounded-xl border bg-card/95 p-4 text-left shadow-xl backdrop-blur"
 				>
-					<NodeCardText name={selected.node.name} statement={selected.node.statement} />
-					{selected.sourceIds.length > 0 ? (
-						<div className="mt-3 flex flex-col gap-1">
-							<div className="text-xs text-muted-foreground">Sessions</div>
-							{selected.sourceIds.map((sourceId) => {
-								// An imported-notes file: a STATIC entry — the path,
-								// plain text, never a link (no session to open).
-								if (snapshot?.fileSources?.[sourceId] !== undefined) {
-									return (
-										<div key={sourceId} className="flex items-center gap-1.5">
-											<FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-											<span className="min-w-0 flex-1 truncate px-2 py-1.5 text-sm text-muted-foreground">
-												{snapshot.fileSources[sourceId]}
-											</span>
-										</div>
-									);
-								}
-								// A real session: deep-linkable provenance.
-								return (
-									<div key={sourceId} className="flex items-center gap-1.5">
-										<Link
-											href={propositionSessionHref(selected.node, sourceId)}
-											scroll={false}
-											className="min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-sm text-foreground transition-colors hover:bg-accent"
-										>
-											{snapshot?.sessions[sourceId] ?? sourceId}
-										</Link>
-									</div>
-								);
-							})}
-						</div>
-					) : (
-						<div className="mt-3 text-xs text-muted-foreground">No sessions recorded.</div>
-					)}
+					<NodeActionDrawerContent
+						node={selected.node}
+						sourceIds={selected.sourceIds}
+						snapshot={snapshot}
+						epistemic={epistemic?.nodes[selected.node.id]}
+						onClose={() => setSelected(null)}
+						onFocusNode={(nodeId) => {
+							const target = snapshot.propositions.find((n) => n.id === nodeId);
+							if (!target) return;
+							setSelected({
+								node: target,
+								sourceIds: snapshot.nodeSessions[target.id] ?? [],
+								anchor: selected.anchor,
+							});
+						}}
+					>
+						<NodeCardText name={selected.node.name} statement={selected.node.statement} />
+					</NodeActionDrawerContent>
 				</div>
 			)}
 			{/* The chain table overlay (chains-overlay plan, 2026-09-29):

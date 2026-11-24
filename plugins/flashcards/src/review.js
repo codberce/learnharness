@@ -79,7 +79,9 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
       root.append(stage);
       if (practiceNote) root.append(practiceNote);
       container.append(root);
-      let cardScope = null, timer = null, revealAction = null, rateAction = null, advanceAction = null, revealed = false;
+      let cardScope = null, timer = null, revealAction = null, rateAction = null, advanceAction = null, undoAction = null, revealed = false;
+      let lastReviewId = null;
+      let typedRecallEnabled = false;
       const focusOwned = () => {
         if (!content.signal.aborted && root.contains(document.activeElement)) root.focus({ preventScroll: true });
       };
@@ -91,7 +93,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         // focus from outside this surface. The permanent heading survives reset.
         if (card.contains(document.activeElement) || footer.contains(document.activeElement) || title.contains(document.activeElement)) focusOwned();
         clearWait(); cardScope?.abort(); cardScope = lifetime(content.signal);
-        revealAction = null; rateAction = null; advanceAction = null; revealed = false;
+        revealAction = null; rateAction = null; advanceAction = null; undoAction = null; revealed = false;
         title.textContent = ""; title.hidden = true;
         card.hidden = true; card.replaceChildren(); footer.replaceChildren();
         bottom.replaceChildren();
@@ -158,6 +160,109 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
           }
           const ticket = result.ticket;
           const { answer, actions, error } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
+          // Leech warning banner with Diagnose & Repair + Source link (v0.8)
+          if (ticket.isLeech) {
+            const leechBar = el("div", "fc-leech-banner");
+            leechBar.append(el("span", "fc-leech-text", `Leech (${ticket.lapses} lapses) — repeated misses suggest a conceptual gap.`));
+            const repairBtn = el("button", "fc-inline-btn fc-leech-btn", "Diagnose & Repair");
+            repairBtn.type = "button";
+            repairBtn.addEventListener("click", async () => {
+              repairBtn.disabled = true;
+              try {
+                const res = await fetch("/api/flashcards/bridge", {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ action: "repair-session", propositionId: ticket.propositionId }),
+                });
+                const body = await res.json();
+                if (res.ok && body.chatId) {
+                  close();
+                  window.location.href = `/chat/${body.chatId}`;
+                } else {
+                  error.textContent = body.error || "Could not start repair session.";
+                  repairBtn.disabled = false;
+                }
+              } catch (cause) {
+                error.textContent = message(cause);
+                repairBtn.disabled = false;
+              }
+            });
+            leechBar.append(repairBtn);
+            card.prepend(leechBar);
+          }
+          // Typed recall input (optional active recall verification before reveal)
+          let recallBox = null;
+          if (typedRecallEnabled) {
+            recallBox = el("textarea", "fc-input fc-typed-recall");
+            recallBox.placeholder = "Type your recall before revealing…";
+            recallBox.rows = 2;
+            card.insertBefore(recallBox, answer);
+          }
+          // Subtle utility strip below the card: Undo / Bury / Suspend / Typed recall / Source
+          const utilRow = el("div", "fc-review-utils");
+          if (lastReviewId) {
+            const undoBtn = el("button", "fc-util-btn", "Undo (⌘Z)");
+            undoBtn.type = "button";
+            undoAction = async () => {
+              if (!lastReviewId || cs.aborted) return;
+              const targetId = lastReviewId;
+              lastReviewId = null;
+              try {
+                await ctx.call("undo-review", { reviewId: targetId });
+                try { void Promise.resolve(onRated?.()).catch(() => {}); } catch {}
+                if (!cs.aborted) await nextReview();
+              } catch (cause) {
+                error.textContent = message(cause);
+              }
+            };
+            undoBtn.addEventListener("click", () => void undoAction?.());
+            utilRow.append(undoBtn);
+          }
+          const buryBtn = el("button", "fc-util-btn", "Bury today");
+          buryBtn.type = "button";
+          buryBtn.addEventListener("click", async () => {
+            buryBtn.disabled = true;
+            try {
+              await ctx.call("bury-proposition", { propositionId: ticket.propositionId });
+              try { void Promise.resolve(onRated?.()).catch(() => {}); } catch {}
+              if (!cs.aborted) await nextReview();
+            } catch (cause) { error.textContent = message(cause); buryBtn.disabled = false; }
+          });
+          utilRow.append(buryBtn);
+          const suspendBtn = el("button", "fc-util-btn", "Suspend");
+          suspendBtn.type = "button";
+          suspendBtn.addEventListener("click", async () => {
+            suspendBtn.disabled = true;
+            try {
+              await ctx.call("set-suspended", { propositionId: ticket.propositionId, suspended: true });
+              try { void Promise.resolve(onRated?.()).catch(() => {}); } catch {}
+              if (!cs.aborted) await nextReview();
+            } catch (cause) { error.textContent = message(cause); suspendBtn.disabled = false; }
+          });
+          utilRow.append(suspendBtn);
+          const typedBtn = el("button", "fc-util-btn", typedRecallEnabled ? "Typed recall: On" : "Typed recall");
+          typedBtn.type = "button";
+          typedBtn.addEventListener("click", () => {
+            typedRecallEnabled = !typedRecallEnabled;
+            typedBtn.textContent = typedRecallEnabled ? "Typed recall: On" : "Typed recall";
+            if (typedRecallEnabled && !recallBox && !revealed) {
+              recallBox = el("textarea", "fc-input fc-typed-recall");
+              recallBox.placeholder = "Type your recall before revealing…";
+              recallBox.rows = 2;
+              card.insertBefore(recallBox, answer);
+              recallBox.focus();
+            } else if (!typedRecallEnabled && recallBox) {
+              recallBox.remove();
+              recallBox = null;
+            }
+          });
+          utilRow.append(typedBtn);
+          if (ticket.birthSessionId && !String(ticket.birthSessionId).startsWith("src_")) {
+            const srcLink = el("a", "fc-util-btn", "Why? (Source)");
+            srcLink.href = `/chat/${encodeURIComponent(ticket.birthSessionId)}`;
+            utilRow.append(srcLink);
+          }
+          bottom.prepend(utilRow);
           let revealButton, retryButton, revealBusy = false, ratingBusy = false;
           const requests = new Map();
           const failed = cause => {
@@ -174,6 +279,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
               if (cs.aborted) return;
               revealed = true; error.textContent = "";
               title.textContent = ticket.propositionName; title.hidden = false;
+              if (recallBox) recallBox.readOnly = true;
               markdown(answer, result.answer, cs);
               focusOwned();
               revealButton.dispose(); actions.replaceChildren();
@@ -188,7 +294,8 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 try {
                   // Do not cancel accepted work when the view closes. A transport
                   // retry of the same rating uses the exact same request identity.
-                  await ctx.call("rate-review", { ticketId: ticket.id, rating, requestId: requests.get(rating) });
+                  const graded = await ctx.call("rate-review", { ticketId: ticket.id, rating, requestId: requests.get(rating) });
+                  lastReviewId = graded?.reviewId ?? null;
                   accepted = true;
                 } catch (cause) {
                   failed(cause);
@@ -225,6 +332,11 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         // No Space chord may activate our scheduled rating controls, including
         // modified or repeated events. Editors and IME retain their own keys.
         if (!practice && revealed && space && target?.closest?.(".fc-rating")) { event.preventDefault(); return; }
+        if (!practice && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "z" && undoAction) {
+          event.preventDefault();
+          void undoAction();
+          return;
+        }
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         // Unmodified scheduled Space reveals only, never rates.
         if (!practice && revealed && space) { event.preventDefault(); return; }

@@ -78,12 +78,16 @@ export type { GraphRenderSettings };
 
 // ─── Public data contract ──────────────────────────────────────────────────
 
-/** One node to draw: world-space position + the short glanceable label. */
+/** One node to draw: world-space position + the short glanceable label,
+ *  plus optional v0.8 visual lens styling (color, radiusScale, ringColor). */
 export interface CanvasNode {
 	id: string;
 	x: number;
 	y: number;
 	label: string;
+	color?: string;
+	radiusScale?: number;
+	ringColor?: string;
 }
 
 /** One directed edge of the DERIVED view (chains-primary, 2026-09-30):
@@ -167,6 +171,8 @@ export interface RendererCallbacks {
 	/** The live sim settled after a drag: commit the new rest state
 	 *  (the caller PUTs it to the positions ledger). */
 	onCommit: (positions: Record<string, Position>) => void;
+	/** Shift-drag lasso selection completed (v0.8). */
+	onLassoSelect?: (nodeIds: string[]) => void;
 }
 
 // ─── Constants (ported verbatim from the sigma view) ────────────────────────
@@ -495,6 +501,63 @@ export function arrowGeometry(
 }
 
 
+/** Compute upstream ancestors and downstream descendants of `focusId` over
+ *  logical directed edges (premise -> conclusion). Pure helper exported for tests. */
+export function computeLineage(
+	focusId: string,
+	edges: ReadonlyArray<CanvasEdge>,
+): { ancestors: Set<string>; descendants: Set<string> } {
+	const parents = new Map<string, string[]>();
+	const children = new Map<string, string[]>();
+	for (const e of edges) {
+		const p = parents.get(e.to);
+		if (p) p.push(e.from);
+		else parents.set(e.to, [e.from]);
+		const c = children.get(e.from);
+		if (c) c.push(e.to);
+		else children.set(e.from, [e.to]);
+	}
+	const ancestors = new Set<string>();
+	const upQueue = [...(parents.get(focusId) ?? [])];
+	while (upQueue.length > 0) {
+		const id = upQueue.pop()!;
+		if (id === focusId || ancestors.has(id)) continue;
+		ancestors.add(id);
+		for (const next of parents.get(id) ?? []) upQueue.push(next);
+	}
+	const descendants = new Set<string>();
+	const downQueue = [...(children.get(focusId) ?? [])];
+	while (downQueue.length > 0) {
+		const id = downQueue.pop()!;
+		if (id === focusId || descendants.has(id)) continue;
+		descendants.add(id);
+		for (const next of children.get(id) ?? []) downQueue.push(next);
+	}
+	return { ancestors, descendants };
+}
+
+/** Return non-imp node ids whose projected screen position falls inside `rect`. */
+export function nodesInRect(
+	nodes: ReadonlyArray<CanvasNode>,
+	transform: { x: number; y: number; k: number },
+	rect: { x1: number; y1: number; x2: number; y2: number },
+	visible: ReadonlySet<string> | null = null,
+): string[] {
+	const minX = Math.min(rect.x1, rect.x2);
+	const maxX = Math.max(rect.x1, rect.x2);
+	const minY = Math.min(rect.y1, rect.y2);
+	const maxY = Math.max(rect.y1, rect.y2);
+	const out: string[] = [];
+	for (const n of nodes) {
+		if (isImpNodeId(n.id)) continue;
+		if (visible && !visible.has(n.id)) continue;
+		const sx = n.x * transform.k + transform.x;
+		const sy = n.y * transform.k + transform.y;
+		if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) out.push(n.id);
+	}
+	return out;
+}
+
 /** Nearest node within maxDist of a screen point (linear scan — µs at
  *  our scale; a spatial grid only earns its keep past ~10k nodes). */
 export function pickNearest<T extends { id: string; x: number; y: number }>(
@@ -660,6 +723,8 @@ export class GraphCanvasRenderer {
 	private geoVersion = 0; // bump = geometry inputs changed
 	private builtVersion = -1; // version the cache was built at
 	private nodesPath: Path2D | null = null;
+	private coloredNodePaths = new Map<string, Path2D>();
+	private coloredRingPaths = new Map<string, Path2D>();
 	private shaftsPath: Path2D = new Path2D();
 	private headsPath: Path2D = new Path2D();
 	private regionCanvas: HTMLCanvasElement | null = null;
@@ -674,6 +739,11 @@ export class GraphCanvasRenderer {
 	private regionBuiltVersion = -1;
 	private frameCount = 0; // draw counter for the live-sim splat throttle
 	private labelLines = new Map<string, string[]>();
+	private wrapCache = new Map<string, string[]>();
+	private wrapCacheFont = "";
+	private selectedId: string | null = null;
+	private selectedIds: ReadonlySet<string> = new Set();
+	private lassoRect: { x1: number; y1: number; x2: number; y2: number } | null = null;
 	private worldLabelFont = "";
 	private world: WorldSizes = { nodeR: 0, glowOuter: 0, labelSize: 0, labelGap: 0 };
 
@@ -696,6 +766,11 @@ export class GraphCanvasRenderer {
 		// transform change just marks dirty (draws happen in OUR loop).
 		this.zoomBehavior = zoom<HTMLCanvasElement, unknown>()
 			.scaleExtent([0.02, 40])
+			.filter((event: Event) => {
+				// Shift+drag is reserved for lasso multi-select, never pan.
+				if (event instanceof MouseEvent && event.shiftKey && event.type === "mousedown") return false;
+				return !(event as MouseEvent).button;
+			})
 			.on("zoom", ({ transform }) => {
 				this.transform = transform;
 				this.markDirty();
@@ -889,6 +964,19 @@ export class GraphCanvasRenderer {
 		this.markDirty();
 	}
 
+	/** Highlight lineage around the focused/selected node (v0.8). */
+	setSelectedId(id: string | null): void {
+		if (this.selectedId === id) return;
+		this.selectedId = id;
+		this.markDirty();
+	}
+
+	/** Highlight lasso/multi-selected node ids (v0.8). */
+	setSelectedIds(ids: ReadonlySet<string>): void {
+		this.selectedIds = ids;
+		this.markDirty();
+	}
+
 	/** Frame the whole graph (padding included). Keeps the camera on later
 	 *  setData calls — call fit() only for an explicit re-frame (the
 	 *  first-ever open; afterwards the caller-persisted camera wins). */
@@ -952,6 +1040,11 @@ export class GraphCanvasRenderer {
 
 	private onPointerMove = (e: PointerEvent) => {
 		const pos = this.eventPos(e);
+		if (this.lassoRect) {
+			this.lassoRect = { ...this.lassoRect, x2: pos.x, y2: pos.y };
+			this.markDirty();
+			return;
+		}
 		if (this.dragId) {
 			const n = this.simById.get(this.dragId);
 			if (n) {
@@ -986,6 +1079,18 @@ export class GraphCanvasRenderer {
 		// used to open under the menu).
 		if (e.button !== 0) return;
 		const pos = this.eventPos(e);
+		if (e.shiftKey) {
+			e.preventDefault();
+			try {
+				this.canvas.setPointerCapture(e.pointerId);
+			} catch {
+				/* best-effort */
+			}
+			this.lassoRect = { x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y };
+			this.canvas.style.cursor = "crosshair";
+			this.markDirty();
+			return;
+		}
 		const node = this.pickAt(pos.x, pos.y);
 		if (node && this.sim) {
 			// Node press: pin the node (at ITS OWN position — the cursor
@@ -1016,6 +1121,22 @@ export class GraphCanvasRenderer {
 
 	private onPointerUp = (e: PointerEvent) => {
 		if (e.button !== 0) return; // right-click is context-menu territory
+		if (this.lassoRect) {
+			const rect = this.lassoRect;
+			this.lassoRect = null;
+			try {
+				this.canvas.releasePointerCapture(e.pointerId);
+			} catch {
+				/* already released */
+			}
+			this.canvas.style.cursor = "";
+			if (this.data && Math.hypot(rect.x2 - rect.x1, rect.y2 - rect.y1) > CLICK_SLOP) {
+				const hits = nodesInRect(this.data.nodes, this.transform, rect, this.visible);
+				this.callbacks.onLassoSelect?.(hits);
+			}
+			this.markDirty();
+			return;
+		}
 		// Node press ending: click (no slop) → select; drag → release-and-relax.
 		if (this.dragId) {
 			const id = this.dragId;
@@ -1259,15 +1380,56 @@ export class GraphCanvasRenderer {
 		const visible = this.visible;
 		const isVisible = (id: string) => !visible || visible.has(id);
 
-		// Node discs: one Path2D, one fill() per frame. Implication nodes
-		// are pure geometry — never a disc, never a label, never picked.
+		// Node discs: batch by lens color (default Path2D when uniform). Implication
+		// nodes are pure geometry — never a disc, never a label, never picked.
 		const nodesPath = new Path2D();
+		const coloredPaths = new Map<string, Path2D>();
+		const ringPaths = new Map<string, Path2D>();
 		for (const n of data.nodes) {
 			if (!isVisible(n.id) || isImpNodeId(n.id)) continue;
-			nodesPath.moveTo(n.x + nodeR, n.y);
-			nodesPath.arc(n.x, n.y, nodeR, 0, Math.PI * 2);
+			const r = nodeR * (n.radiusScale && Number.isFinite(n.radiusScale) ? n.radiusScale : 1);
+			if (n.color) {
+				let path = coloredPaths.get(n.color);
+				if (!path) {
+					path = new Path2D();
+					coloredPaths.set(n.color, path);
+				}
+				path.moveTo(n.x + r, n.y);
+				path.arc(n.x, n.y, r, 0, Math.PI * 2);
+			} else {
+				nodesPath.moveTo(n.x + r, n.y);
+				nodesPath.arc(n.x, n.y, r, 0, Math.PI * 2);
+			}
+			if (n.ringColor) {
+				let rp = ringPaths.get(n.ringColor);
+				if (!rp) {
+					rp = new Path2D();
+					ringPaths.set(n.ringColor, rp);
+				}
+				const rr = r * 1.45;
+				rp.moveTo(n.x + rr, n.y);
+				rp.arc(n.x, n.y, rr, 0, Math.PI * 2);
+			}
 		}
 		this.nodesPath = nodesPath;
+		this.coloredNodePaths = coloredPaths;
+		this.coloredRingPaths = ringPaths;
+
+		// Filter out dangling imp-node stubs when a search/folder filter hides
+		// any endpoint of a multi-premise argument.
+		const visibleImps = new Set<string>();
+		if (visible && data.impLinks) {
+			for (const imp of data.impLinks) {
+				if (isVisible(imp.conclusion) && imp.premises.every((p) => isVisible(p))) {
+					visibleImps.add(imp.id);
+				}
+			}
+		}
+		const edgeEndpointVisible = (id: string) => {
+			if (!isVisible(id)) return false;
+			if (visible && data.impLinks && isImpNodeId(id)) return visibleImps.has(id);
+			return true;
+		};
 
 		// Edge shafts + arrowheads (rendering arc, owner 2026-09-30): all
 		// arrows are PLAIN single shafts — the old double-shaft glyph is
@@ -1281,13 +1443,15 @@ export class GraphCanvasRenderer {
 		const shafts = new Path2D();
 		const heads = new Path2D();
 		for (const e of data.edges) {
-			if (!isVisible(e.from) || !isVisible(e.to)) continue;
+			if (!edgeEndpointVisible(e.from) || !edgeEndpointVisible(e.to)) continue;
 			const a = this.nodeById.get(e.from);
 			const b = this.nodeById.get(e.to);
 			if (!a || !b) continue;
 			const intoImp = isImpNodeId(e.to);
 			const outOfImp = isImpNodeId(e.from);
-			const g = arrowGeometry(a, b, outOfImp ? 0 : nodeR, intoImp ? 0 : nodeR, arrowLen);
+			const fromR = outOfImp ? 0 : nodeR * (a.radiusScale ?? 1);
+			const toR = intoImp ? 0 : nodeR * (b.radiusScale ?? 1);
+			const g = arrowGeometry(a, b, fromR, toR, arrowLen);
 			if (!g) continue;
 			shafts.moveTo(g.shaftFrom.x, g.shaftFrom.y);
 			if (intoImp) {
@@ -1309,18 +1473,34 @@ export class GraphCanvasRenderer {
 		// low-res bitmap (see buildRegions), on their own rebuild schedule
 		// (live-sim frames skip 2 of 3 rebuilds and blit the last bitmap).
 
-		// Label wrapping: measureText once per node per geometry build,
-		// never per frame. Wrap width keeps the bigger-label/bigger-wrap
-		// behavior from the sigma era.
+		// Label wrapping: cached across drag/sim frames so ctx.measureText
+		// never runs on every physics tick.
 		this.labelLines = new Map();
+		const maxW = LABEL_MAX_WIDTH * (settings.labelSize / LABEL_SIZE);
+		const cacheKeyPrefix = `${this.worldLabelFont}\0${maxW.toFixed(2)}\0`;
+		if (this.wrapCacheFont !== cacheKeyPrefix) {
+			this.wrapCache.clear();
+			this.wrapCacheFont = cacheKeyPrefix;
+		}
 		const ctx = this.ctx;
 		const prevFont = ctx.font;
-		ctx.font = this.worldLabelFont;
-		const maxW = LABEL_MAX_WIDTH * (settings.labelSize / LABEL_SIZE);
+		let fontSet = false;
 		for (const n of data.nodes) {
-			if (isVisible(n.id) && !isImpNodeId(n.id)) this.labelLines.set(n.id, wrapLabel(ctx, n.label, maxW));
+			if (!isVisible(n.id) || isImpNodeId(n.id)) continue;
+			const cached = this.wrapCache.get(n.label);
+			if (cached) {
+				this.labelLines.set(n.id, cached);
+			} else {
+				if (!fontSet) {
+					ctx.font = this.worldLabelFont;
+					fontSet = true;
+				}
+				const wrapped = wrapLabel(ctx, n.label, maxW);
+				this.wrapCache.set(n.label, wrapped);
+				this.labelLines.set(n.id, wrapped);
+			}
 		}
-		ctx.font = prevFont;
+		if (fontSet) ctx.font = prevFont;
 	}
 
 	/** (Re)create the live sim from data.nodes at their current
@@ -1684,9 +1864,89 @@ export class GraphCanvasRenderer {
 			ctx.fill(this.headsPath);
 		}
 
-		// 4. Nodes: one cached Path2D, one fill.
+		// 4. Nodes: default uniform Path2D + optional per-lens color batches + warning rings.
 		ctx.fillStyle = data.colors.node;
 		ctx.fill(this.nodesPath);
+		for (const [color, path] of this.coloredNodePaths) {
+			ctx.fillStyle = color;
+			ctx.fill(path);
+		}
+		if (this.coloredRingPaths.size > 0) {
+			ctx.lineWidth = Math.max(1.5, settings.edgeWidth * 1.4) / k;
+			for (const [ringColor, path] of this.coloredRingPaths) {
+				ctx.strokeStyle = ringColor;
+				ctx.stroke(path);
+			}
+		}
+
+		// 4b. Lineage highlighting on hover or selection (v0.8): upstream
+		//     ancestors in amber, downstream consequences in cyan.
+		const focusId = this.hoverId ?? this.selectedId;
+		if (focusId && (!this.visible || this.visible.has(focusId))) {
+			const logical = data.logicalEdges ?? data.edges;
+			const { ancestors, descendants } = computeLineage(focusId, logical);
+			if (ancestors.size > 0 || descendants.size > 0) {
+				const arrowLen = settings.arrowLength;
+				const drawLineageEdges = (memberSet: Set<string>, includeFocusAsTarget: boolean, strokeColor: string) => {
+					const sPath = new Path2D();
+					const hPath = new Path2D();
+					for (const e of logical) {
+						if (this.visible && (!this.visible.has(e.from) || !this.visible.has(e.to))) continue;
+						const inGroup = includeFocusAsTarget
+							? memberSet.has(e.from) && (memberSet.has(e.to) || e.to === focusId)
+							: (memberSet.has(e.from) || e.from === focusId) && memberSet.has(e.to);
+						if (!inGroup) continue;
+						const a = this.nodeById.get(e.from);
+						const b = this.nodeById.get(e.to);
+						if (!a || !b) continue;
+						const g = arrowGeometry(a, b, nodeR * (a.radiusScale ?? 1), nodeR * (b.radiusScale ?? 1), arrowLen);
+						if (!g) continue;
+						sPath.moveTo(g.shaftFrom.x, g.shaftFrom.y);
+						sPath.lineTo(g.shaftTo.x, g.shaftTo.y);
+						hPath.moveTo(g.tip.x, g.tip.y);
+						hPath.lineTo(g.left.x, g.left.y);
+						hPath.lineTo(g.right.x, g.right.y);
+						hPath.closePath();
+					}
+					ctx.save();
+					ctx.strokeStyle = strokeColor;
+					ctx.fillStyle = strokeColor;
+					ctx.lineWidth = Math.max(1.8, (settings.edgeWidth || 1) * 1.8) / k;
+					ctx.lineCap = "round";
+					ctx.stroke(sPath);
+					ctx.fill(hPath);
+					for (const id of memberSet) {
+						if (this.visible && !this.visible.has(id)) continue;
+						const n = this.nodeById.get(id);
+						if (!n) continue;
+						const r = nodeR * (n.radiusScale ?? 1) * 1.5;
+						ctx.beginPath();
+						ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+						ctx.stroke();
+					}
+					ctx.restore();
+				};
+				if (ancestors.size > 0) drawLineageEdges(ancestors, true, "#f59e0b");
+				if (descendants.size > 0) drawLineageEdges(descendants, false, "#06b6d4");
+			}
+		}
+
+		// 4c. Lasso / multi-select rings (v0.8).
+		if (this.selectedIds.size > 0) {
+			ctx.save();
+			ctx.strokeStyle = "#38bdf8";
+			ctx.lineWidth = 2 / k;
+			for (const id of this.selectedIds) {
+				if (this.visible && !this.visible.has(id)) continue;
+				const n = this.nodeById.get(id);
+				if (!n || isImpNodeId(n.id)) continue;
+				const r = nodeR * (n.radiusScale ?? 1) * 1.65;
+				ctx.beginPath();
+				ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+				ctx.stroke();
+			}
+			ctx.restore();
+		}
 
 		// 6. Node labels — one global gate, faded together. World-scaled
 		// with the graph (they grow as you zoom in, Obsidian-style).
@@ -1754,6 +2014,23 @@ export class GraphCanvasRenderer {
 					ctx.fillText(rm.lines[i]!, rm.cx, rm.cy + firstOffset + i * lineH);
 				}
 			}
+			ctx.restore();
+		}
+
+		// 9. Active Shift-drag lasso selection box in screen space (v0.8).
+		if (this.lassoRect) {
+			ctx.save();
+			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			const rx = Math.min(this.lassoRect.x1, this.lassoRect.x2);
+			const ry = Math.min(this.lassoRect.y1, this.lassoRect.y2);
+			const rw = Math.abs(this.lassoRect.x2 - this.lassoRect.x1);
+			const rh = Math.abs(this.lassoRect.y2 - this.lassoRect.y1);
+			ctx.fillStyle = "rgba(56, 189, 248, 0.14)";
+			ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
+			ctx.lineWidth = 1.5;
+			ctx.setLineDash([5, 4]);
+			ctx.fillRect(rx, ry, rw, rh);
+			ctx.strokeRect(rx, ry, rw, rh);
 			ctx.restore();
 		}
 	}

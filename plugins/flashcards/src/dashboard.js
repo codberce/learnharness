@@ -34,8 +34,21 @@ export function mountDashboard({ container, signal }) {
   const stateBar = element('div', 'fc-state-bar'); stateBar.setAttribute('aria-hidden', 'true');
   const legend = element('ul', 'fc-state-legend');
   const stateCaption = element('p', 'fc-chart-caption', 'Active propositions with at least one cue.');
+  const kpiGrid = element('div', 'fc-kpi-grid');
+  const makeKpi = (label) => {
+    const card = element('div', 'fc-kpi');
+    const val = element('strong', 'fc-kpi-value', '—');
+    const name = element('span', 'fc-kpi-label', label);
+    card.append(val, name);
+    kpiGrid.append(card);
+    return val;
+  };
+  const kpiRetention = makeKpi('30d true retention');
+  const kpiStability = makeKpi('Avg stability');
+  const kpiLeeches = makeKpi('Leeches');
+  const kpiSuspended = makeKpi('Suspended');
   const charts = element('div', 'fc-chart-grid');
-  root.append(heading, loading, stateTitle, stateBar, legend, stateCaption, charts);
+  root.append(heading, loading, kpiGrid, stateTitle, stateBar, legend, stateCaption, charts);
   const stateNodes = states.map(([key, label]) => {
     const segment = element('span', 'fc-state-segment'); segment.dataset.state = key; stateBar.append(segment);
     const item = element('li'); item.dataset.state = key;
@@ -80,9 +93,14 @@ export function mountDashboard({ container, signal }) {
     const accessible = `${chart.title}: ${descriptions.length ? descriptions.join('; ') : 'No data available.'}`;
     chart.svg.setAttribute('aria-label', accessible);
   }
-  function update(statistics) {
+  function update(statistics, summaryArg) {
     if (disposed || signal.aborted) return;
     loading.hidden = statistics != null;
+    const summary = summaryArg ?? statistics?.summary;
+    kpiRetention.textContent = summary?.trueRetention != null ? `${Math.round(summary.trueRetention * 100)}%` : '—';
+    kpiStability.textContent = summary?.averageStability != null ? `${summary.averageStability}d` : '—';
+    kpiLeeches.textContent = String(count(summary?.leechCount));
+    kpiSuspended.textContent = String(count(summary?.suspendedCount));
     const total = states.reduce((sum, [key]) => sum + count(statistics?.states?.[key]), 0);
     for (const node of stateNodes) {
       const value = count(statistics?.states?.[node.key]);

@@ -8,6 +8,7 @@ import { NodePickerControl } from "@/components/composer-actions";
 import { HostDialog } from "@/components/host-dialog";
 import { InteractionLayerOwner, useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers, type InteractionLayer, type OpeningLease } from "@/components/interaction-layers";
 import { HostContentRootContext, HostRouteLifetimeContext, type HostRouteLifetime } from "./host-content-root";
+import { useServerEvent } from "./server-events";
 
 /** One replaceable selector slot in the shared controller, not a private stack. */
 const PICKER_SLOT = "knowledge-picker";
@@ -81,6 +82,15 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 	latest.current = { onChange, disabled, onError };
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const [open, setOpen] = useState(false);
+	const invalidateGraphCache = useCallback(() => {
+		graphCache.current = null;
+	}, []);
+	useServerEvent("activity-changed", invalidateGraphCache);
+	useServerEvent("sources-changed", invalidateGraphCache);
+	useEffect(() => {
+		window.addEventListener("lh:graph-revision", invalidateGraphCache);
+		return () => window.removeEventListener("lh:graph-revision", invalidateGraphCache);
+	}, [invalidateGraphCache]);
 	const cancelLoad = () => { pending.current?.abort(); pending.current = null; };
 	const close = useCallback(() => {
 		cancelLoad();

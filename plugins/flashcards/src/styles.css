@@ -42,6 +42,16 @@
 .fc-root .fc-tree-rename-error { color: var(--destructive, #dc5555); white-space: normal; overflow-wrap: anywhere; font-size: 11px; }
 .fc-root .fc-dashboard-slot { margin-top: 24px; }
 .fc-root .fc-dashboard-heading { font-size: 16px; font-weight: 600; margin: 0 0 16px; }
+.fc-root .fc-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.fc-root .fc-kpi { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--border, #8885); border-radius: 10px; background: var(--card, transparent); }
+.fc-root .fc-kpi-value { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.fc-root .fc-kpi-label { font-size: 11px; color: var(--muted-foreground, #888); }
+.fc-root .fc-leech-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; padding: 8px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--fc-amber) 45%, transparent); background: color-mix(in srgb, var(--fc-amber) 12%, transparent); font-size: 12px; text-align: left; }
+.fc-root .fc-leech-btn { cursor: pointer; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--fc-amber) 60%, transparent); background: color-mix(in srgb, var(--fc-amber) 20%, transparent); color: inherit; padding: 4px 10px; font-size: 11px; font-weight: 600; }
+.fc-root .fc-typed-recall { margin-top: 14px; min-height: 54px; text-align: left; font-size: 13px; }
+.fc-root .fc-review-utils { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fc-root .fc-util-btn { cursor: pointer; border: 1px solid var(--border, #8884); border-radius: 6px; background: transparent; color: var(--muted-foreground, #888); padding: 2px 8px; font-size: 11px; text-decoration: none; }
+.fc-root .fc-util-btn:hover { color: var(--foreground, inherit); border-color: var(--border, #8888); }
 .fc-root .fc-dashboard h3 { font-size: 13px; font-weight: 600; margin: 0 0 10px; }
 .fc-root .fc-state-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--muted, #8882); }
 .fc-root [data-state="new"] { --fc-state-shade: var(--fc-blue); }

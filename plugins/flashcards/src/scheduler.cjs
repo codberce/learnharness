@@ -147,7 +147,24 @@ function applySteps(next, previous, rating, now, settings) {
   }
 }
 
-function rate(schedule, rating, now = Date.now(), settings = {}) {
+function applyFuzz(days, random = Math.random) {
+  if (!Number.isFinite(days) || days < 3) return days;
+  let delta;
+  if (days < 7) delta = 1;
+  else if (days < 30) delta = Math.max(2, Math.round(days * 0.05));
+  else delta = Math.max(3, Math.round(days * 0.04));
+  const min = Math.max(2, days - delta);
+  const max = Math.min(36500, days + delta);
+  return min + Math.floor(random() * (max - min + 1));
+}
+
+function retrievability(schedule, now = Date.now(), dayStart = 4) {
+  if (!schedule || !schedule.stability || schedule.stability <= 0 || schedule.last_review == null) return null;
+  const elapsed = Math.max(0, ordinal(now, dayStart) - ordinal(schedule.last_review, dayStart));
+  return round8(Math.pow(1 + FACTOR * elapsed / schedule.stability, DECAY));
+}
+
+function rate(schedule, rating, now = Date.now(), settings = {}, random = Math.random) {
   timestamp(now);
   if (!Number.isInteger(rating) || rating < 1 || rating > 4) throw new RangeError('rating must be 1–4');
   if (!schedule || !Number.isInteger(schedule.state) || schedule.state < 0 || schedule.state > 3) {
@@ -174,13 +191,19 @@ function rate(schedule, rating, now = Date.now(), settings = {}) {
   if (schedule.state !== 2 || rating === 1) {
     if (schedule.state === 2) next.lapses += 1;
     applySteps(next, schedule, rating, now, options);
+    if (next.state === 2 && settings.fuzz === true) {
+      next.scheduled_days = applyFuzz(next.scheduled_days, random);
+      next.due = reviewDue(now, next.scheduled_days, options.dayStart);
+    }
   } else {
     // Compute all passing intervals together to preserve the reference ordering.
     const hard = Math.min(interval(reviewStability(schedule, 2, elapsed), options),
       interval(reviewStability(schedule, 3, elapsed), options));
     const good = Math.max(interval(reviewStability(schedule, 3, elapsed), options), hard + 1);
     const easy = Math.max(interval(reviewStability(schedule, 4, elapsed), options), good + 1);
-    next.scheduled_days = { 2: hard, 3: good, 4: easy }[rating];
+    let scheduledDays = { 2: hard, 3: good, 4: easy }[rating];
+    if (settings.fuzz === true) scheduledDays = applyFuzz(scheduledDays, random);
+    next.scheduled_days = scheduledDays;
     next.state = 2;
     next.learning_steps = 0;
     next.due = reviewDue(now, next.scheduled_days, options.dayStart);
@@ -191,12 +214,36 @@ function rate(schedule, rating, now = Date.now(), settings = {}) {
 }
 
 function preview(schedule, now = Date.now(), settings = {}) {
-  return Object.fromEntries([1, 2, 3, 4].map((rating) => [rating, rate(schedule, rating, now, settings)]));
+  const previewSettings = settings && settings.fuzz ? { ...settings, fuzz: false } : settings;
+  return Object.fromEntries([1, 2, 3, 4].map((rating) => [rating, rate(schedule, rating, now, previewSettings)]));
 }
 
-function chooseCue(cues, random = Math.random) {
+function chooseCue(cues, random = Math.random, now = null) {
   if (!cues.length) return null;
-  const weight = (cue) => ({ 1: 4, 2: 3, 3: 2, 4: 1 }[cue.latestRating] ?? 3);
+  // Penalize the most recently reviewed cue when >=2 cues have been reviewed
+  // (or when a cue was reviewed within the last 24h) so consecutive sessions
+  // rotate across cues naturally without distorting long-horizon untried pools.
+  let mostRecentCue = null;
+  let mostRecentAt = -Infinity;
+  let reviewedCount = 0;
+  if (cues.length >= 2) {
+    for (const cue of cues) {
+      if (typeof cue.lastReviewedAt === 'number') {
+        reviewedCount++;
+        if (cue.lastReviewedAt > mostRecentAt) {
+          mostRecentAt = cue.lastReviewedAt;
+          mostRecentCue = cue;
+        }
+      }
+    }
+  }
+  const applyRecencyPenalty =
+    mostRecentCue !== null &&
+    (reviewedCount >= 2 || (typeof now === 'number' && now - mostRecentAt < DAY));
+  const weight = (cue) => {
+    const base = { 1: 4, 2: 3, 3: 2, 4: 1 }[cue.latestRating] ?? 3;
+    return applyRecencyPenalty && cue === mostRecentCue ? base * 0.25 : base;
+  };
   const total = cues.reduce((sum, cue) => sum + weight(cue), 0);
   let target = random() * total;
   for (const cue of cues) {
@@ -214,4 +261,4 @@ function isDue(schedule, now = Date.now(), startHour = 4) {
   return schedule.due <= now;
 }
 
-module.exports = { createSchedule, rate, preview, chooseCue, studyDay, dayBounds, isDue };
+module.exports = { createSchedule, rate, preview, chooseCue, studyDay, dayBounds, isDue, applyFuzz, retrievability };

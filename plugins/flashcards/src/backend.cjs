@@ -3,7 +3,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const path = require('node:path');
 const { openStore } = require('./store.cjs');
 const scheduler = require('./scheduler.cjs');
-const { statistics } = require('./statistics.cjs');
+const { statistics, statisticsSummary } = require('./statistics.cjs');
 const fileGeneration = require('./file-generation.cjs');
 
 const { graphInstructions: instructions, graphPromptFor: promptFor } = require('./generation-prompts.cjs');
@@ -23,7 +23,7 @@ const reviewConfiguration = s => fingerprint({ retention: s.retention, learningS
 const fail = (message) => { throw new Error(message); };
 function requiredText(value, label) { if (typeof value !== 'string' || !value.trim()) fail(`${label} must not be blank.`); return value; }
 function validateSettings(patch, old) {
-  const allowed = new Set(['retention', 'learningSteps', 'relearningSteps', 'dayStart', 'chunkBudget', 'modelOverride', 'thinkingOverride']);
+  const allowed = new Set(['retention', 'learningSteps', 'relearningSteps', 'dayStart', 'chunkBudget', 'modelOverride', 'thinkingOverride', 'fuzz', 'leechThreshold']);
   for (const key of Object.keys(patch)) if (!allowed.has(key)) fail(`Unsupported setting: ${key}`);
   const s = { ...old, ...patch };
   if (s.thinkingOverride === null) delete s.thinkingOverride;
@@ -35,6 +35,8 @@ function validateSettings(patch, old) {
   if (!Number.isSafeInteger(s.chunkBudget) || s.chunkBudget < 1) fail('Input budget must be a positive safe whole number.');
   if (s.modelOverride !== null && (!s.modelOverride || typeof s.modelOverride.provider !== 'string' || typeof s.modelOverride.id !== 'string')) fail('Invalid model override.');
   if (s.thinkingOverride !== undefined && !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(s.thinkingOverride)) fail('Invalid thinking level.');
+  if (s.fuzz !== undefined && typeof s.fuzz !== 'boolean') fail('Fuzz must be a boolean.');
+  if (s.leechThreshold !== undefined && (!Number.isSafeInteger(s.leechThreshold) || s.leechThreshold < 2 || s.leechThreshold > 50)) fail('Leech threshold must be an integer from 2 to 50.');
   return s;
 }
 function validateResult(result, context) {
@@ -68,9 +70,10 @@ function pack(graph, ids, state) {
       return { id, name: n.name, statement: n.statement };
     });
     const sources = selected.map(id => {
-      const node = nodes.get(id), sourceId = node.provenance[0]?.chatId;
-      if (!sourceId) fail(`No birth source is recorded for ${node.name}.`);
-      const label = graph.sessions[sourceId] ?? (graph.fileSources[sourceId] ? path.basename(graph.fileSources[sourceId]) : sourceId);
+      const node = nodes.get(id), sourceId = node.provenance?.[0]?.chatId ?? 'unassigned';
+      const label = sourceId === 'unassigned'
+        ? 'Unassigned'
+        : (graph.sessions[sourceId] ?? (graph.fileSources[sourceId] ? path.basename(graph.fileSources[sourceId]) : sourceId));
       return { propositionId: id, sourceId, label, node };
     });
     const cards = selected.map(id => {
@@ -131,9 +134,18 @@ function activate(ctx) {
   }
   function view() {
     alive(); const s = store.get(), live = liveIds(s), now = Date.now();
+    const today = scheduler.studyDay(now, s.settings.dayStart);
+    const leechThreshold = s.settings.leechThreshold ?? 4;
     const newCounts = counts(s, now);
-    const propositions = Object.values(s.propositions).map(p => ({ ...p, memberships: memberships(s, p.id), archived: !live.has(p.id) }));
-    const decks = s.decks.map(d => ({ ...d, newToday: newCounts[d.id], due: propositions.filter(p => !p.archived && d.propositionIds.includes(p.id) && p.cues.some(c => !c.deleted) && p.schedule.state !== 0 && scheduler.isDue(p.schedule, now, s.settings.dayStart)).length }));
+    const propositions = Object.values(s.propositions).map(p => ({
+      ...p,
+      memberships: memberships(s, p.id),
+      archived: !live.has(p.id),
+      suspended: Boolean(p.suspended),
+      buriedToday: p.buriedUntilDay === today,
+      isLeech: (p.schedule?.lapses ?? 0) >= leechThreshold,
+    }));
+    const decks = s.decks.map(d => ({ ...d, newToday: newCounts[d.id], due: propositions.filter(p => !p.archived && !p.suspended && !p.buriedToday && d.propositionIds.includes(p.id) && p.cues.some(c => !c.deleted) && p.schedule.state !== 0 && scheduler.isDue(p.schedule, now, s.settings.dayStart)).length }));
     const b = s.batches.at(-1);
     const batch = b ? { ...b, kind: b.kind ?? 'graph', chunks: b.chunks.map(c => {
       if (applicationErrors.has(c.id)) return { ...c, error: applicationErrors.get(c.id) };
@@ -144,7 +156,7 @@ function activate(ctx) {
       ...(b.kind === 'file' ? { failedChunkIds: b.chunks.filter(c => ['failed', 'cancelled', 'interrupted'].includes(c.status)).map(c => c.id) } : {}),
       error: b.chunks.map(c => applicationErrors.get(c.id)).find(Boolean),
     } : null;
-    return { revision: s.revision, settings: s.settings, decks, propositions, batch, statistics: statistics(s, live, now), ...(sourceCleanupError ? { cleanupError: sourceCleanupError } : {}) };
+    return { revision: s.revision, settings: s.settings, decks, propositions, batch, statistics: statistics(s, live, now), summary: statisticsSummary(s, live, now), ...(sourceCleanupError ? { cleanupError: sourceCleanupError } : {}) };
   }
   function finishBatch(s, b) {
     if (b.chunks.some(c => !['applied', 'failed', 'cancelled', 'interrupted'].includes(c.status))) return;
@@ -508,17 +520,61 @@ function activate(ctx) {
     else if (!scheduler.isDue(p.schedule, now, s.settings.dayStart)) fail('This proposition is not due.');
     return { t, p, c, s };
   }
+  register('set-suspended', ({ propositionId, suspended }) => {
+    if (typeof suspended !== 'boolean') fail('suspended must be a boolean.');
+    change(s => {
+      const p = prop(s, propositionId);
+      if (suspended) p.suspended = true;
+      else delete p.suspended;
+      p.version++;
+    });
+    return view();
+  });
+  register('bury-proposition', ({ propositionId }) => {
+    const now = Date.now();
+    change(s => {
+      const p = prop(s, propositionId);
+      p.buriedUntilDay = scheduler.studyDay(now, s.settings.dayStart);
+      p.version++;
+    });
+    return view();
+  });
+  register('undo-review', ({ reviewId } = {}) => {
+    const undone = change(s => {
+      if (!s.reviews.length) fail('No review to undo.');
+      const last = s.reviews[s.reviews.length - 1];
+      if (reviewId && last.id !== reviewId) fail('Only the most recent review can be undone.');
+      s.reviews.pop();
+      const p = s.propositions[last.propositionId];
+      if (p) {
+        p.schedule = last.before;
+        if (last.introduced) p.firstReviewedAt = null;
+        p.learningCueId = [1, 3].includes(p.schedule.state) ? last.cueId : null;
+        p.version++;
+      }
+      return last;
+    });
+    return { ok: true, undoneId: undone.id, propositionId: undone.propositionId, state: view() };
+  });
   register('next-review', scope => {
     const s = store.get(), live = liveIds(s), now = Date.now();
+    const today = scheduler.studyDay(now, s.settings.dayStart);
+    const leechThreshold = s.settings.leechThreshold ?? 4;
     const selection = scopeIds(s, scope), used = counts(s, now);
-    const candidates = selection.ids.map(id => s.propositions[id]).filter(p => p && live.has(p.id) && reviewCues(p, scope).length);
+    const candidates = selection.ids
+      .map(id => s.propositions[id])
+      .filter(p => p && live.has(p.id) && !p.suspended && p.buriedUntilDay !== today && reviewCues(p, scope).length);
     const ready = candidates.filter(p => p.schedule.state !== 0 && scheduler.isDue(p.schedule, now, s.settings.dayStart));
     ready.sort((a, b) => ((a.schedule.state === 1 || a.schedule.state === 3) ? 0 : 1) - ((b.schedule.state === 1 || b.schedule.state === 3) ? 0 : 1) || a.schedule.due - b.schedule.due);
     let p = ready[0], admittingDeckId = null;
     if (!p) {
-      for (const d of selection.decks) {
-        if (used[d.id] >= d.newLimit) continue;
-        p = candidates.find(p => p.schedule.state === 0 && d.propositionIds.includes(p.id));
+      // Interleave new introductions across decks with remaining allowance by
+      // prioritizing the deck with fewest introductions today (round-robin).
+      const eligibleDecks = selection.decks
+        .filter(d => used[d.id] < d.newLimit)
+        .sort((a, b) => (used[a.id] ?? 0) - (used[b.id] ?? 0));
+      for (const d of eligibleDecks) {
+        p = candidates.find(cand => cand.schedule.state === 0 && d.propositionIds.includes(cand.id));
         if (p) { admittingDeckId = d.id; break; }
       }
     }
@@ -537,10 +593,25 @@ function activate(ctx) {
       for (const id of memberships(s, candidate.id)) simulated[id]++;
     }
     const active = reviewCues(p, scope);
-    const chosen = ([1, 3].includes(p.schedule.state) && active.find(c => c.id === p.learningCueId)) || scheduler.chooseCue(active);
+    const chosen = ([1, 3].includes(p.schedule.state) && active.find(c => c.id === p.learningCueId)) || scheduler.chooseCue(active, Math.random, now);
     const id = randomUUID();
-    tickets.set(id, { id, propositionId: p.id, cueId: chosen.id, version: p.version, settingsHash: reviewConfiguration(s.settings), day: scheduler.studyDay(now, s.settings.dayStart), scope: structuredClone(scope), admittingDeckId, revealed: false });
-    return { ticket: { id, propositionId: p.id, cueId: chosen.id, question: chosen.question, propositionName: p.name }, remaining };
+    const graphNode = !isLocal(p) ? graphNow().propositions.find(n => n.id === p.id) : null;
+    const birthSessionId = graphNode?.provenance?.[0]?.chatId ?? p.snapshot?.provenance?.[0]?.chatId ?? null;
+    tickets.set(id, { id, propositionId: p.id, cueId: chosen.id, version: p.version, settingsHash: reviewConfiguration(s.settings), day: today, scope: structuredClone(scope), admittingDeckId, revealed: false });
+    return {
+      ticket: {
+        id,
+        propositionId: p.id,
+        cueId: chosen.id,
+        question: chosen.question,
+        propositionName: p.name,
+        lapses: p.schedule?.lapses ?? 0,
+        isLeech: (p.schedule?.lapses ?? 0) >= leechThreshold,
+        birthSessionId,
+        origin: p.origin ?? 'graph',
+      },
+      remaining,
+    };
   });
   register('reveal-review', ({ ticketId }) => {
     const now = Date.now();
@@ -551,18 +622,27 @@ function activate(ctx) {
   register('rate-review', ({ ticketId, rating, requestId }) => {
     requiredText(requestId, 'Request ID');
     const previous = store.get().reviews.find(r => r.requestId === requestId);
-    if (previous) { if (previous.ticketId !== ticketId || previous.rating !== rating) fail('This request ID was already used for different work.'); return { ok: true }; }
+    if (previous) { if (previous.ticketId !== ticketId || previous.rating !== rating) fail('This request ID was already used for different work.'); return { ok: true, reviewId: previous.id }; }
     if (![1, 2, 3, 4].includes(rating)) fail('Invalid rating.');
     const now = Date.now(), { t } = validTicket(ticketId, true, now);
+    const reviewId = randomUUID();
     change(s => {
       const p = prop(s, t.propositionId), c = p.cues.find(c => c.id === t.cueId);
       const before = p.schedule, introduced = p.firstReviewedAt == null;
       p.schedule = scheduler.rate(before, rating, now, s.settings);
       p.learningCueId = [1, 3].includes(p.schedule.state) ? c.id : null;
       p.firstReviewedAt ??= now; c.latestRating = rating; c.lastReviewedAt = now; p.version++;
-      s.reviews.push({ id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) });
+      // Compact scheduling settings snapshot avoids bloating flashcards.json
+      // with full settings/model objects on every review entry.
+      const compactSettings = {
+        retention: s.settings.retention,
+        learningSteps: s.settings.learningSteps,
+        relearningSteps: s.settings.relearningSteps,
+        dayStart: s.settings.dayStart,
+      };
+      s.reviews.push({ id: reviewId, requestId, ticketId, propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: compactSettings });
     });
-    tickets.delete(ticketId); return { ok: true };
+    tickets.delete(ticketId); return { ok: true, reviewId };
   });
   const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);

@@ -118,6 +118,7 @@ export function ChainTableBody({
 	onToggleNodes,
 	onClear,
 	onDelete,
+	onDeleteChain,
 	onClose,
 	selectMode,
 	onSelect,
@@ -159,6 +160,8 @@ export function ChainTableBody({
 	onClear: () => void;
 	/** Opens the full-death confirm dialog (owner, 2026-09-29 night). */
 	onDelete: () => void;
+	/** Deletes a single stored reasoning chain (v0.8 surgical unlink). */
+	onDeleteChain?: (chainId: string) => void;
 	onClose: () => void;
 	/** PRACTICE SELECT (2026-10-04): the floating bar's confirm becomes
 	 *  "Practice these" — no delete fence; the caller owns what the
@@ -527,7 +530,21 @@ export function ChainTableBody({
 													{memberIds.length}
 												</TreeCell>
 												<TreeCell widthClassName="w-20" align="right" className="text-xs tabular-nums text-muted-foreground">
-													{dateOf(chain.conclusion)}
+													<span className="inline-flex items-center justify-end gap-1">
+														{!selectMode && onDeleteChain && chain.premises.length > 0 && chain.id.startsWith("arg_") && (
+															<button
+																type="button"
+																data-testid={`delete-chain-${chain.id}`}
+																aria-label={`Delete reasoning chain to ${nameOf(chain.conclusion)}`}
+																title="Unlink reasoning chain"
+																onClick={(e) => { e.stopPropagation(); onDeleteChain(chain.id); }}
+																className="rounded p-0.5 text-muted-foreground/50 transition-colors hover:bg-destructive/15 hover:text-destructive"
+															>
+																<Trash2Icon className="size-3" />
+															</button>
+														)}
+														<span>{dateOf(chain.conclusion)}</span>
+													</span>
 												</TreeCell>
 											</div>
 
@@ -856,6 +873,20 @@ export function ChainTableOverlay({
 						sources: directory?.sources.filter((s) => selectedSources.has(s.id)) ?? [],
 						folders: directory?.organization.folders.filter((f) => fullySelectedFolders.has(f.id)) ?? [],
 					})}
+					onDeleteChain={selectMode ? undefined : async (chainId) => {
+						try {
+							const res = await fetch(`/api/graph/chains/${encodeURIComponent(chainId)}`, { method: "DELETE" });
+							if (!res.ok) {
+								const body = await res.json().catch(() => ({}));
+								setDirectoryFailure(typeof body.error === "string" ? body.error : "Could not delete chain.");
+								return;
+							}
+							const body = await res.json().catch(() => ({}));
+							window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { graphRevision: body.graphRevision } }));
+						} catch (error) {
+							setDirectoryFailure(error instanceof Error ? error.message : String(error));
+						}
+					}}
 					onClose={onClose}
 					selectMode={selectMode}
 					onSelect={onClose}
