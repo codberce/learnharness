@@ -17,6 +17,7 @@ import type { JobStore } from "../core/ports.ts";
 import type { CreateJobInit, JobPatch } from "../core/ports.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { indexJobRecord, listJobIdsForChatIndexed, removeJobIndex } from "./sqlite-index.ts";
 
 /** Background jobs (data/jobs). Not in config.ts PATHS (orchestrator-owned). */
 const JOBS_DIR = path.join(/* turbopackIgnore: true */ PATHS.data, "jobs");
@@ -32,13 +33,19 @@ function jobFile(id: string): string {
  * cannot grant plugin-kind jobs permission to fall back in place. */
 function writeJob(record: JobRecord): void {
 	const strict = record.kind === "plugin" || record.plugin !== undefined;
-	writeFileAtomicSync(jobFile(record.id), JSON.stringify(record, null, "\t"), {
+	const filePath = jobFile(record.id);
+	writeFileAtomicSync(filePath, JSON.stringify(record, null, "\t"), {
 		allowInPlaceFallback: !strict,
 		...(strict ? { mode: 0o600 } : {}),
 	});
 	if (strict && process.platform !== "win32") {
 		const directory = fs.openSync(JOBS_DIR, "r");
 		try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
+	}
+	try {
+		indexJobRecord(record, fs.statSync(filePath).mtimeMs);
+	} catch {
+		// Index update is best-effort
 	}
 }
 
@@ -89,8 +96,15 @@ function updateJob(id: string, patch: JobPatch): JobRecord | null {
 	return next;
 }
 
-/** All jobs for a chat, newest activity first. */
+/** All jobs for a chat, newest activity first (O(1) SQLite index lookup). */
 function listJobs(chatId: string): JobRecord[] {
+	const indexedIds = listJobIdsForChatIndexed(JOBS_DIR, chatId, getJob);
+	if (indexedIds !== null) {
+		return indexedIds
+			.map((id) => getJob(id))
+			.filter((j): j is JobRecord => j !== null && j.chatId === chatId)
+			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+	}
 	try {
 		fs.mkdirSync(JOBS_DIR, { recursive: true });
 		return fs
@@ -119,6 +133,7 @@ function deleteJobsForChat(chatId: string): number {
 		try {
 			fs.unlinkSync(jobFile(job.id));
 			removeLeftoverTemps(jobFile(job.id));
+			removeJobIndex(job.id);
 			removed++;
 		} catch {
 			/* already gone — the count is best-effort truth */

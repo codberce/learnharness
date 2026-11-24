@@ -28,6 +28,10 @@ export const PATHS = {
 	data: DATA_ROOT,
 	/** Chat sessions (AI SDK UIMessage transcripts, one JSON file per chat). */
 	chats: path.join(/* turbopackIgnore: true */ DATA_ROOT, "chats"),
+	/** Content-addressed binary blobs (images, snapshots) externalized out of chat JSONs. */
+	blobs: path.join(/* turbopackIgnore: true */ DATA_ROOT, "blobs"),
+	/** SQLite WAL + FTS5 local index for fast sidebar listing, job queries, and full-text search. */
+	indexDb: path.join(/* turbopackIgnore: true */ DATA_ROOT, "index.sqlite"),
 	graph: path.join(/* turbopackIgnore: true */ DATA_ROOT, "graph"),
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl
 	 * raw provider stream recordings (src/agent/provider-events.ts). */

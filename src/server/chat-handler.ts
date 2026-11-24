@@ -53,6 +53,8 @@ import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
+import { extractPracticeEvidence } from "../core/epistemic-state.ts";
+import { creditFlashcardsFromPractice } from "./epistemic-state.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
@@ -337,7 +339,12 @@ export async function handleChatInput(
 	let compactionEngine: PiEngine;
 	try {
 		conversationEngine = piEngineForSpec(conversation, () => callPurpose.background, lifecycle, retentionForSlot("strong"));
-		compactionEngine = piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
+		const cheapCompactionSpec = effective.compaction.modelSlot === "cheap"
+			? resolveRoleSpec("extractor", stores.settingsStore.readSettings())
+			: undefined;
+		compactionEngine = cheapCompactionSpec
+			? piEngineForSpec(cheapCompactionSpec, true, undefined, () => "none")
+			: piEngineForSpec(conversation, true, undefined, () => "none");
 	}
 	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
 	const capturedPolicy = submissionImagePolicyKey(conversationEngine);
@@ -889,6 +896,25 @@ export async function handleChatInput(
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
 					triggerExtraction(stores, extraction, chatId, effective.graph.extractionChunkTokens);
+				}
+				// Closed-loop FSRS credit: when a practice problem concludes cleanly
+				// with no/minimal hints, credit those propositions in Flashcards.
+				if (record.kind === "practice" && !isAborted) {
+					try {
+						const fullMsgs = stores.chatStore.getChat(chatId)?.messages ?? stamped;
+						const newConcludes = stamped.some(
+							(m) => m.role === "assistant" && Array.isArray(m.content) && m.content.some((b) => b.type === "toolCall" && b.name === "conclude"),
+						);
+						if (newConcludes) {
+							const evs = extractPracticeEvidence(chatId, fullMsgs);
+							const last = evs[evs.length - 1];
+							if (last && last.outcome === "solved" && (last.rung === null || last.rung === "R0" || last.rung === "R1")) {
+								creditFlashcardsFromPractice(last.targetIds, last.rung === null ? 4 : 3);
+							}
+						}
+					} catch {
+						// Best-effort closed-loop bridge
+					}
 				}
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that

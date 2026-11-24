@@ -83,6 +83,16 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 	// role; do not misattribute them or invent a new capture product surface.
 	const capture = opts.role ? createBackgroundCapture({ role: opts.role, runId: sessionId, sourceId: opts.chatId }) : undefined;
 	const requests = opts.bypassWorkerRequestAdmission ? undefined : createWorkerRequestScope(engine.streamFn, opts.abortSignal);
+	const rawStreamFn = requests?.streamFn ?? engine.streamFn;
+	// Short-lived background workers shouldn't pay 2x 1-hour (`long`) cache-write
+	// premiums unless an explicit caller option overrides it.
+	const streamFn: PiEngine["streamFn"] = opts.role && !opts.bypassWorkerRequestAdmission
+		? (m, c, o) => {
+			const explicit = (o as { cacheRetention?: string } | undefined)?.cacheRetention;
+			const nextOpts = explicit === "long" ? { ...o, cacheRetention: "short" as const } : o;
+			return rawStreamFn(m, c, nextOpts);
+		}
+		: rawStreamFn;
 	const agent = new Agent({
 		identity: APP_IDENTITY,
 		// One unsaved conversation per invocation, stable through every turn.
@@ -94,7 +104,7 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 			tools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: backgroundCaptureStream(requests?.streamFn ?? engine.streamFn, capture),
+		streamFn: backgroundCaptureStream(streamFn, capture),
 		prepareRequest: async () => {
 			if (opts.abortSignal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
 			await opts.beforeRequest?.();

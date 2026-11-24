@@ -84,10 +84,12 @@ export interface EffectiveSettings {
 		/** The search-engine preference as stored (search wave, 2026-09-20):
 		 *  passthrough delta — engine resolution (pin → auto → unavailable)
 		 *  lives in server/search.ts, where keys are visible. */
-		search: { engine?: SearchEngineId };
+		search: { engine?: SearchEngineId; allowJinaFallback?: boolean };
 		/** Prober graph tools (wave 7): passthrough delta as stored —
 		 * absent/undefined enabled = ON; consumers use graphToolsEnabled. */
 		graphTools: { enabled?: boolean };
+		cadence: "rigorous" | "flow";
+		extractSideChats: boolean;
 	};
 	/** The resolved strong/cheap/vision slots: each tier's concrete model or
 	 *  NULL when the tier holds no model (no factory floor — BYOK all the
@@ -197,6 +199,9 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 	return {
 		general: {
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
+			nativeTabNavigation: record?.general?.nativeTabNavigation ?? false,
+			enterSubmitsThinking: record?.general?.enterSubmitsThinking ?? false,
+			ttsEnabled: record?.general?.ttsEnabled ?? false,
 		},
 		dictation: {
 			language: record?.dictation?.language ?? FACTORY_SETTINGS.dictation.language,
@@ -208,6 +213,8 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			prompts: agent.prompts ?? {},
 			search: agent.search ?? {},
 			graphTools: agent.graphTools ?? {},
+			cadence: agent.cadence ?? "rigorous",
+			extractSideChats: agent.extractSideChats ?? false,
 		},
 		models: {
 			strong: resolveSlot(modelsSection.strong),
@@ -247,6 +254,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 		compaction: {
 			thresholdTokens: record?.compaction?.thresholdTokens ?? FACTORY_SETTINGS.compaction.thresholdTokens,
 			includeReasoning: record?.compaction?.includeReasoning ?? FACTORY_SETTINGS.compaction.includeReasoning,
+			modelSlot: record?.compaction?.modelSlot ?? "session",
 		},
 		customProvider: {
 			baseUrl: record?.customProvider?.baseUrl ?? "",

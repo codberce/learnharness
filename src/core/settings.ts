@@ -340,6 +340,12 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
+	/** Preserve native browser Tab focus traversal for accessibility (default false). */
+	nativeTabNavigation?: boolean;
+	/** Multi-line thinking fields: true = Enter submits (legacy), false = Mod+Enter submits / Enter inserts newline. */
+	enterSubmitsThinking?: boolean;
+	/** Optional spoken read-aloud (TTS) for practice & flashcards (default false). */
+	ttsEnabled?: boolean;
 }
 
 /** One app-wide dictation preference, shared by every composer. */
@@ -364,7 +370,11 @@ export interface AgentSettings {
 	 *  pins the preference (e.g. when BOTH keys are present); the chosen
 	 *  engine must still have its key, else search is honestly unavailable.
 	 *  Absent + no key = unavailable (no silent fallback, no default). */
-	search?: { engine?: SearchEngineId };
+	search?: { engine?: SearchEngineId; allowJinaFallback?: boolean };
+	/** Teaching cadence: "rigorous" checks every reasoning step; "flow" fuses trivial steps. */
+	cadence?: "rigorous" | "flow";
+	/** Allow extraction to include side-chat clarifications and quiz answer explanations. */
+	extractSideChats?: boolean;
 	/** Prober graph tools (wave 7, owner ruling 2026-09-23): read-only
 	 *  knowledge-graph views for the prober agent — a session list +
 	 *  per-session propositions with understanding levels. Its SUBJECT
@@ -513,6 +523,8 @@ export interface CompactionSettings {
 	/** Use saved output usage for replayable same-model Responses reasoning.
 	 *  Absent = false: preserve the original readable-content heuristic. */
 	includeReasoning?: boolean;
+	/** Which model writes compaction summaries: "session" (conversation model) or "cheap" (cheap slot). */
+	modelSlot?: "session" | "cheap";
 }
 
 /** THE record. Every section optional (delta); unknown top-level keys are
@@ -542,7 +554,7 @@ export interface UserSettings {
 export interface FactorySettings {
 	version: number;
 	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">>;
-	general: Required<GeneralSettings>;
+	general: Required<Pick<GeneralSettings, "autoUpdate">> & Omit<GeneralSettings, "autoUpdate">;
 	dictation: Required<DictationSettings>;
 	appearance: {
 		theme: string;
@@ -563,7 +575,7 @@ export interface FactorySettings {
 		};
 	};
 	graph: Required<GraphSettings>;
-	compaction: Required<CompactionSettings>;
+	compaction: Required<Pick<CompactionSettings, "thresholdTokens" | "includeReasoning">> & Pick<CompactionSettings, "modelSlot">;
 }
 
 export const FACTORY_SETTINGS: FactorySettings = {
@@ -620,6 +632,12 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
+	const nativeTab = boolOrDrop(raw.nativeTabNavigation);
+	if (nativeTab !== undefined) out.nativeTabNavigation = nativeTab;
+	const enterSubmits = boolOrDrop(raw.enterSubmitsThinking);
+	if (enterSubmits !== undefined) out.enterSubmitsThinking = enterSubmits;
+	const ttsEnabled = boolOrDrop(raw.ttsEnabled);
+	if (ttsEnabled !== undefined) out.ttsEnabled = ttsEnabled;
 	return out;
 }
 
@@ -779,9 +797,16 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 	// the write side's parser is strict — a stale client can't brick the
 	// record, it just loses the pin and auto-detection resumes).
 	if (raw.search !== null && typeof raw.search === "object" && !Array.isArray(raw.search)) {
-		const engine = (raw.search as Record<string, unknown>).engine;
-		if (isSearchEngineId(engine)) out.search = { engine };
+		const rec = raw.search as Record<string, unknown>;
+		const searchOut: { engine?: SearchEngineId; allowJinaFallback?: boolean } = {};
+		if (isSearchEngineId(rec.engine)) searchOut.engine = rec.engine;
+		const allowJina = boolOrDrop(rec.allowJinaFallback);
+		if (allowJina !== undefined) searchOut.allowJinaFallback = allowJina;
+		if (Object.keys(searchOut).length > 0) out.search = searchOut;
 	}
+	if (raw.cadence === "rigorous" || raw.cadence === "flow") out.cadence = raw.cadence;
+	const extractSideChats = boolOrDrop(raw.extractSideChats);
+	if (extractSideChats !== undefined) out.extractSideChats = extractSideChats;
 	// Prober graph tools (wave 7): its own agent-section subsection —
 	// lenient read side (a bad shape drops the key and the default ON
 	// resumes; the write side's parser is strict).
@@ -883,6 +908,7 @@ function sanitizeCompaction(raw: Record<string, unknown>): CompactionSettings {
 	const out: CompactionSettings = {};
 	const includeReasoning = boolOrDrop(raw.includeReasoning);
 	if (includeReasoning !== undefined) out.includeReasoning = includeReasoning;
+	if (raw.modelSlot === "session" || raw.modelSlot === "cheap") out.modelSlot = raw.modelSlot;
 	const rawTokens = raw.thresholdTokens;
 	if (typeof rawTokens === "number" && Number.isFinite(rawTokens) && rawTokens > 0) {
 		out.thresholdTokens = Math.max(COMPACTION_THRESHOLD_FLOOR, Math.floor(rawTokens));

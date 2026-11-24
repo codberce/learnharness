@@ -20,6 +20,8 @@ export { prepareSubmissionImages, prepareSubmissionImageChannels } from "./submi
 export * from "./stores.ts";
 export { refreshWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
 export { readRenderSettings, writeRenderSettings } from "../store/render-settings.ts";
+export { readBlob, readBlobBuffer, saveBlob, hasBlob } from "../store/blobs.ts";
+export { searchFullText, syncGraphFts, type FullTextHit } from "../store/sqlite-index.ts";
 // The settings record + prompt overrides (settings-storage wave, 2026-09-19).
 // The *Record aliases keep the app/api/settings routes explicit about which
 // seam they touch (the raw record, not the chat-section convenience view).
@@ -67,3 +69,4 @@ export { claudeCodeInstallationResponse } from "./claude-code.ts";
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
+export { getEpistemicSnapshot, readFlashcardSchedules, creditFlashcardsFromPractice, mintFlashcardCue } from "./epistemic-state.ts";

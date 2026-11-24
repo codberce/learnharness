@@ -467,22 +467,61 @@ expanding the note into a full treatment of the subject.`,
 // yet (the first stretch runs bare). Ids ride VERBATIM — that is what
 // the extractor references in its chains (the merger's mixed-namespace
 // resolution passes them through).
+const MAX_DIGEST_CHARS = 10_000;
+
 export function sourceDigest(graph: DerivedGraph, sourceId: string): string {
 	const nameOf = new Map(graph.nodes.map((n) => [n.id, n.name]));
 	const ours = graph.nodes.filter((n) => n.provenance.some((pt) => pt.chatId === sourceId));
 	const ourChains = graph.chains.filter((c) => c.provenance.some((pt) => pt.chatId === sourceId));
 	if (ours.length === 0 && ourChains.length === 0) return "";
-	const lines: string[] = [];
-	lines.push("THE GRAPH SO FAR — everything already extracted from this source (reference these ids verbatim):");
-	for (const n of ours) lines.push(`  ${n.id} | ${n.name} | ${n.statement.replace(/\s+/g, " ")}`);
-	if (ourChains.length > 0) {
-		lines.push("DERIVATIONS ALREADY RECORDED (build on these; do not re-derive them):");
-		for (const c of ourChains) {
-			const names = c.premises.map((p) => nameOf.get(p) ?? p).join(" ∧ ");
-			lines.push(`  [${c.premises.join(" + ")} ⇒ ${c.conclusion}]  ${names} ⇒ ${nameOf.get(c.conclusion) ?? c.conclusion}`);
-		}
+
+	// When a source grows very large (books / marathon sessions), bound the
+	// digest so input tokens stay O(1) instead of O(N^2) across chunks: keep
+	// highest-degree (load-bearing) + most-recent propositions within budget.
+	const degree = new Map<string, number>();
+	for (const c of ourChains) {
+		for (const p of c.premises) degree.set(p, (degree.get(p) ?? 0) + 1);
+		degree.set(c.conclusion, (degree.get(c.conclusion) ?? 0) + 1);
 	}
-	return lines.join("\n");
+	const renderFull = (nodesList: typeof ours, chainsList: typeof ourChains, omittedCount: number): string => {
+		const lines: string[] = [];
+		lines.push(
+			omittedCount > 0
+				? `THE GRAPH SO FAR — key & recent propositions already extracted from this source (${omittedCount} older leaf propositions omitted to stay within context budget; reference these ids verbatim):`
+				: "THE GRAPH SO FAR — everything already extracted from this source (reference these ids verbatim):",
+		);
+		for (const n of nodesList) lines.push(`  ${n.id} | ${n.name} | ${n.statement.replace(/\s+/g, " ")}`);
+		if (chainsList.length > 0) {
+			lines.push("DERIVATIONS ALREADY RECORDED (build on these; do not re-derive them):");
+			for (const c of chainsList) {
+				const names = c.premises.map((p) => nameOf.get(p) ?? p).join(" ∧ ");
+				lines.push(`  [${c.premises.join(" + ")} ⇒ ${c.conclusion}]  ${names} ⇒ ${nameOf.get(c.conclusion) ?? c.conclusion}`);
+			}
+		}
+		return lines.join("\n");
+	};
+
+	const full = renderFull(ours, ourChains, 0);
+	if (full.length <= MAX_DIGEST_CHARS) return full;
+
+	// Rank: keep most recent 30% + highest degree nodes until budget is reached.
+	const indexed = ours.map((n, idx) => ({
+		node: n,
+		idx,
+		score: (degree.get(n.id) ?? 0) * 3 + (idx >= ours.length * 0.7 ? 10 : 0) + idx / Math.max(ours.length, 1),
+	}));
+	indexed.sort((a, b) => b.score - a.score);
+	const selectedIds = new Set<string>();
+	let budget = MAX_DIGEST_CHARS - 1200;
+	for (const item of indexed) {
+		const est = item.node.id.length + item.node.name.length + item.node.statement.length + 12;
+		if (selectedIds.size > 0 && budget - est < 0) break;
+		selectedIds.add(item.node.id);
+		budget -= est;
+	}
+	const selectedNodes = ours.filter((n) => selectedIds.has(n.id));
+	const selectedChains = ourChains.filter((c) => selectedIds.has(c.conclusion) || c.premises.some((p) => selectedIds.has(p))).slice(-60);
+	return renderFull(selectedNodes, selectedChains, ours.length - selectedNodes.length);
 }
 
 /** The extractor over ONE session transcript (the chat front door).

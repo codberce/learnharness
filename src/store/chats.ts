@@ -19,6 +19,8 @@ import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { readBlob, saveBlob } from "./blobs.ts";
+import { indexChatRecord, listChatsIndexed, removeChatIndex } from "./sqlite-index.ts";
 
 function chatFile(id: string): string {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid chat id: ${id}`);
@@ -52,12 +54,63 @@ function createChat(title: string, kind?: "practice"): ChatRecord {
 	return { ...record, version: CURRENT_CHAT_VERSION }; // the in-memory twin of what landed on disk
 }
 
+/** Externalize snapshot base64 payloads into data/blobs/<sha256> on disk while
+ *  keeping lightweight metadata pointers in chats/<id>.json. */
+function externalizeSnapshots(
+	snapshots: Record<string, ImageSnapshot> | undefined,
+): Record<string, ImageSnapshot & { blobId?: string }> | undefined {
+	if (!snapshots) return undefined;
+	const out: Record<string, ImageSnapshot & { blobId?: string }> = {};
+	for (const [id, snap] of Object.entries(snapshots)) {
+		if (snap.data) {
+			try {
+				const blobId = saveBlob(snap.data, snap.mimeType, { width: snap.width, height: snap.height });
+				out[id] = { mimeType: snap.mimeType, width: snap.width, height: snap.height, data: "", blobId };
+				continue;
+			} catch {
+				// Fallback to inline storage if blob save fails
+			}
+		}
+		out[id] = snap;
+	}
+	return out;
+}
+
+/** Hydrate blob-externalized snapshots transparently on read for full compatibility. */
+function hydrateSnapshots(
+	snapshots: Record<string, ImageSnapshot & { blobId?: string }> | undefined,
+): Record<string, ImageSnapshot> | undefined {
+	if (!snapshots) return undefined;
+	const out: Record<string, ImageSnapshot> = {};
+	for (const [id, snap] of Object.entries(snapshots)) {
+		if (!snap.data && snap.blobId) {
+			const blob = readBlob(snap.blobId);
+			if (blob) {
+				out[id] = { mimeType: snap.mimeType, width: snap.width, height: snap.height, data: blob.data };
+				continue;
+			}
+		}
+		out[id] = { mimeType: snap.mimeType, width: snap.width, height: snap.height, data: snap.data };
+	}
+	return out;
+}
+
 /** THE WRITE CHOKE POINT (schema-versioning wave, owner 2026-10-10): every
  *  record persist goes through here and carries the CURRENT version stamp —
  *  lazy migration means existing files only get stamped on their next write.
  *  A future-version guard lives on the read side (getChat). */
 function writeChat(record: ChatRecord): void {
-	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: true });
+	const filePath = chatFile(record.id);
+	const diskRecord = record.imageSnapshots
+		? { ...record, imageSnapshots: externalizeSnapshots(record.imageSnapshots), version: CURRENT_CHAT_VERSION }
+		: { ...record, version: CURRENT_CHAT_VERSION };
+	writeFileAtomicSync(filePath, JSON.stringify(diskRecord, null, "\t"), { allowInPlaceFallback: true });
+	try {
+		const mtimeMs = fs.statSync(filePath).mtimeMs;
+		indexChatRecord(record, mtimeMs);
+	} catch {
+		// Index update is best-effort
+	}
 }
 
 function getChat(id: string): ChatRecord | null {
@@ -75,10 +128,16 @@ function getChat(id: string): ChatRecord | null {
 		console.error(`[chat ${id}] record stamped with schema version ${v} > ${CURRENT_CHAT_VERSION} — this app build is older; refusing to read it`);
 		return null;
 	}
-	return parsed as ChatRecord;
+	const record = parsed as ChatRecord & { imageSnapshots?: Record<string, ImageSnapshot & { blobId?: string }> };
+	if (record.imageSnapshots) {
+		record.imageSnapshots = hydrateSnapshots(record.imageSnapshots);
+	}
+	return record;
 }
 
 function listChats(): ChatSummary[] {
+	const indexed = listChatsIndexed(PATHS.chats, getChat);
+	if (indexed !== null) return indexed;
 	try {
 		fs.mkdirSync(PATHS.chats, { recursive: true });
 		return fs
@@ -87,31 +146,13 @@ function listChats(): ChatSummary[] {
 			.map((f) => getChat(f.slice(0, -5)))
 			.filter((r): r is ChatRecord => r !== null)
 			.map(({ messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, ...summary }) => {
-				// Per-record isolation (Wave B): a record whose messages fail the
-				// projection (e.g. pre-Wave-B UIMessage-format scratch — the
-				// zero-back-compat wipe makes these "corrupt") must not blank the
-				// whole sidebar — same isolation getChat's per-file catch gives.
 				try {
 					return {
-						// turns and extractions stay out of the list payload (list =
-						// summaries; usage aggregates ride the full record, the picker
-						// never needs them).
 						...summary,
-						// Normalized kind: absent record field reads as teach.
 						kind: summary.kind ?? "teach",
 						messageCount: messages.length,
-						// Record-derived status for the session picker: phase from the
-						// transcript's explicit events (probe_done concluded / verdict
-						// accepted — docs/archive/probe-teach-split.md §4), pending question
-						// from the native dangling-call scan. Wave D: both folds read
-						// the NATIVE record (core/phases.ts phaseAt3Lh +
-						// native-messages.ts danglingQuestionOf). Liveness (busy) is
-						// NOT record-derived — the API route merges it (ChatListItem).
 						phase: phaseAt3Lh(messages),
 						pendingQuestion: danglingQuestionOf(messages) !== null,
-						// Practice: a posed problem with no conclude (the sidebar's
-						// "Problem waiting"); false on teaching sessions, which
-						// have no problem tool.
 						pendingProblem: activeProblemOf(messages) !== null,
 					};
 				} catch (err) {
@@ -211,6 +252,7 @@ function deleteChat(id: string): boolean {
 	try {
 		fs.unlinkSync(chatFile(id));
 		removeLeftoverTemps(chatFile(id));
+		removeChatIndex(id);
 		emit("chats-changed", {}); // only a real removal — the present-entry law
 		return true;
 	} catch {
