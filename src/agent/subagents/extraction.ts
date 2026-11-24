@@ -643,6 +643,7 @@ function runAuditor(
 		prompt,
 		engine,
 		signal,
+		maxTurns: 40,
 		onStep,
 		neverSubmitted: "the auditor never submitted a review",
 		extraTools: tools,
@@ -1280,18 +1281,26 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	 * weak model — 26 propositions, structure bleed mid-emission).
 	 * Greedy by line, chars/4 like every other estimate in the app; a
 	 * single over-budget line rides alone (never split a line). */
+	/** Markdown/LaTeX-block-aware chunker: avoids splitting inside fenced code
+	 *  blocks (` ``` `) or display math blocks (`$$ ... $$`). */
 	function chunkNotes(text: string, budget: number): string[] {
 		if (text.trim().length === 0) return [];
 		const out: string[] = [];
 		let current = "";
+		let inCodeFence = false;
+		let inDisplayMath = false;
 		for (const line of text.split("\n")) {
+			const trimmed = line.trim();
 			const candidate = current.length === 0 ? line : current + "\n" + line;
-			if (current.length > 0 && Math.ceil(candidate.length / 4) > budget) {
+			const insideProtectedBlock = inCodeFence || inDisplayMath;
+			if (!insideProtectedBlock && current.length > 0 && Math.ceil(candidate.length / 4) > budget) {
 				out.push(current);
 				current = line;
 			} else {
 				current = candidate;
 			}
+			if (trimmed.startsWith("```")) inCodeFence = !inCodeFence;
+			else if (!inCodeFence && trimmed === "$$") inDisplayMath = !inDisplayMath;
 		}
 		if (current.trim().length > 0) out.push(current);
 		return out;

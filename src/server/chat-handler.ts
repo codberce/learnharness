@@ -54,7 +54,7 @@ import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { extractPracticeEvidence } from "../core/epistemic-state.ts";
-import { creditFlashcardsFromPractice } from "./epistemic-state.ts";
+import { creditFlashcardsFromPractice, getEpistemicSnapshot } from "./epistemic-state.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
@@ -168,6 +168,11 @@ setTurnRunner(async (chatId, input) => {
 function resolveEngine(role: ModelRole): PiEngine | undefined {
 	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
 	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role])) : undefined;
+}
+
+/** Resolve the configured Cheap-slot engine (used by bridge synthesis & helpers). */
+export function resolveCheapEngine(): PiEngine | undefined {
+	return resolveEngine("auditor");
 }
 
 /** Slot policy is independent of model overrides. Read fresh per operation,
@@ -738,6 +743,19 @@ export async function handleChatInput(
 	// split, no plan/question/job tools; the whole registry is
 	// problem + conclude. buildAgent stays honored (the test seam is
 	// uniform across kinds).
+	let cachedEpistemic: ReturnType<typeof getEpistemicSnapshot>["epistemic"] | undefined;
+	const epistemicOf = (nodeId: string) => {
+		cachedEpistemic ??= getEpistemicSnapshot().epistemic;
+		const st = cachedEpistemic.nodes[nodeId];
+		if (!st) return undefined;
+		return {
+			status: st.status,
+			retrievability: st.retrievability,
+			downstreamCount: st.downstreamCount,
+			lapses: st.flashcardStats.lapses,
+			practiceAttempts: st.practiceStats.attempts,
+		};
+	};
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching })
 		: record.kind === "practice"
@@ -745,22 +763,14 @@ export async function handleChatInput(
 					{
 						chatId,
 						chatStore: stores.chatStore,
-						// TARGET VALIDATION (owner round 9): the practice tools read the
-						// WHOLE graph fresh per pose — targets validate against every
-						// proposition, not just the session's picks (pickless sessions
-						// and future graph-tools poses stay valid).
 						graphNodes: () => stores.graphStore.readNodes(),
-						// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
-						// (same runner/gating as the teacher's — research honestly
-						// absent when no engine is live) and the map readers behind
-						// the SAME settings gate as the prober's.
 						jobs: {
 							chatId,
 							jobStore: stores.jobStore,
 							spawn: (job, input) => void jobRunner.runJob(job.id, input),
 							searchAvailable,
 						},
-						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
+						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore, epistemicOf } } : {}),
 					},
 					agentOpts,
 				)
@@ -771,9 +781,8 @@ export async function handleChatInput(
 						chatStore: stores.chatStore,
 						jobStore: stores.jobStore,
 						spawn: (job, input) => void jobRunner.runJob(job.id, input),
-						// The registry drop's signal (2026-09-20): no live engine
-						// = no research tool in the teacher's registry.
 						searchAvailable,
+						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore, epistemicOf } : {}),
 					},
 					agentOpts,
 				)
@@ -782,16 +791,10 @@ export async function handleChatInput(
 						chatId,
 						chatStore: stores.chatStore,
 						deliver: (steer) => void deliverJobResult(steer),
-						// Fix wave (2026-09-20): the prober carries research + pdf
-						// dispatch (owner ruling — phase-omnipresent), so its ctx
-						// needs the same job wiring as the teacher's.
 						jobStore: stores.jobStore,
 						spawn: (job, input) => void jobRunner.runJob(job.id, input),
 						searchAvailable,
-						// The map reader (wave 7): the prober reads the learner's
-						// knowledge graph through tools when the gate opens —
-						// graph master switch AND the agent.graphTools toggle.
-						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
+						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore, epistemicOf } : {}),
 					},
 					agentOpts,
 				);

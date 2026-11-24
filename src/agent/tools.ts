@@ -18,7 +18,7 @@ import type { JobStore } from "../core/ports.ts";
 import { jobTools, type DemoInput, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
 import { planTools, type PlanToolContext } from "./tools/plan.ts";
 import { probeDoneTool, type ProbeDoneContext } from "./tools/probe.ts";
-import { proberGraphTools } from "./tools/graph.ts";
+import { graphQueryTools, proberGraphTools, type GraphToolContext } from "./tools/graph.ts";
 import { readTool } from "./tools/read.ts";
 import { lsTool } from "./tools/ls.ts";
 import { findTool } from "./tools/find.ts";
@@ -275,6 +275,7 @@ export interface ProberToolContext extends ProbeDoneContext {
 	 *  master switch AND the agent.graphTools toggle (settings-resolution).
 	 *  Absent = the gate is closed, no map tools (tests drive this seam). */
 	graphStore?: GraphStore;
+	epistemicOf?: GraphToolContext["epistemicOf"];
 }
 
 /** The prober's tool set: probe quiz (no nodeId) + ask + the learner-fs
@@ -336,7 +337,10 @@ export function createProberTools(
 				// The map reader (wave 7): present only when the settings gate
 				// opened.
 				...(ctx.graphStore
-					? proberGraphTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore })
+					? {
+						...proberGraphTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore, epistemicOf: ctx.epistemicOf }),
+						...graphQueryTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore, epistemicOf: ctx.epistemicOf }),
+					}
 					: {}),
 				...done,
 			},
@@ -399,6 +403,9 @@ export interface TeacherToolContext extends PlanToolContext {
 	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput) => void;
 	/** Retained search-status seam; research dispatch is available keylessly. */
 	searchAvailable?: () => boolean;
+	/** Read-only knowledge graph lookup for mid-lesson analogies, detours, and prerequisite checks. */
+	graphStore?: GraphStore;
+	epistemicOf?: GraphToolContext["epistemicOf"];
 }
 
 /**
@@ -461,6 +468,9 @@ export function createTeacherTools(
 			show_image: createShowImageTool(ctx),
 			...planTools(ctx),
 			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
+			...(ctx.graphStore
+				? graphQueryTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore, epistemicOf: ctx.epistemicOf })
+				: {}),
 		},
 		withoutMechanics(enabled),
 		),

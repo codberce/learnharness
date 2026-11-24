@@ -29,6 +29,14 @@ import { createPropositionCandidateSearch, propositionCandidateBatch, type Candi
 export interface GraphToolContext {
 	chatStore: ChatStore;
 	graphStore: GraphStore;
+	/** Optional read-only derived epistemic state provider (server injects). */
+	epistemicOf?: (nodeId: string) => {
+		status: string;
+		retrievability: number;
+		downstreamCount: number;
+		lapses: number;
+		practiceAttempts: number;
+	} | undefined;
 }
 
 const listSessionsInput = Type.Object({});
@@ -39,6 +47,194 @@ const listPropositionsInput = Type.Object({
 		description: "The session's id exactly as list_sessions reported it (a chat id or a notes source id)",
 	}),
 });
+
+const searchGraphInput = Type.Object({
+	query: Type.String({ minLength: 1, description: "Natural-language or mathematical query to search propositions across the knowledge graph." }),
+	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: "Maximum matching propositions to return (default 8)." })),
+});
+
+const inspectNodesInput = Type.Object({
+	ids: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 12, description: "Proposition IDs (n_...) to inspect in full." }),
+});
+
+const tracePrerequisitesInput = Type.Object({
+	id: Type.String({ minLength: 1, description: "Proposition ID (n_...) whose upstream premises and downstream conclusions to trace." }),
+	depth: Type.Optional(Type.Integer({ minimum: 1, maximum: 5, description: "Max hops to walk upstream and downstream (default 3)." })),
+});
+
+/** Rich read-only graph query toolset shared by Prober, Teacher, and Practitioner. */
+export function graphQueryTools(ctx: GraphToolContext): Record<string, AgentTool<any>> {
+	return {
+		search_graph: {
+			name: "search_graph",
+			label: "search_graph",
+			description:
+				"Search the learner's persistent knowledge graph for propositions matching a concept, formula, or phrase. " +
+				"Returns proposition IDs, names, full statements, and derived retention/epistemic state when available.",
+			parameters: searchGraphInput,
+			execute: serverExecute("search_graph", searchGraphInput, async ({ query, limit }): Promise<string> => {
+				const graph = getGraph(ctx.graphStore);
+				if (graph.nodes.length === 0) return "The knowledge graph is empty.";
+				const search = createPropositionCandidateSearch(graph.nodes);
+				const hits = search({ id: "_query", name: query, statement: query, aliases: [] }).slice(0, limit ?? 8);
+				if (hits.length === 0) return `No propositions matched "${query}".`;
+				const lines = hits.map(({ node }) => {
+					const ep = ctx.epistemicOf?.(node.id);
+					const tag = ep ? ` [${ep.status}, R=${Math.round(ep.retrievability * 100)}%, dependents=${ep.downstreamCount}]` : "";
+					return `- [${node.id}] ${node.name}${tag}: ${node.statement}`;
+				});
+				return `${hits.length} matching proposition(s):\n${lines.join("\n")}`;
+			}),
+		},
+		inspect_nodes: {
+			name: "inspect_nodes",
+			label: "inspect_nodes",
+			description:
+				"Inspect one or more knowledge-graph propositions by ID: full canonical statement, aliases, incoming premises, " +
+				"outgoing conclusions, and derived retention/practice evidence.",
+			parameters: inspectNodesInput,
+			execute: serverExecute("inspect_nodes", inspectNodesInput, async ({ ids }): Promise<string> => {
+				const graph = getGraph(ctx.graphStore);
+				const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+				const sections: string[] = [];
+				for (const id of ids) {
+					const node = byId.get(id);
+					if (!node) {
+						sections.push(`- [${id}] (not found)`);
+						continue;
+					}
+					const incoming = graph.chains.filter((c) => c.conclusion === id);
+					const outgoing = graph.chains.filter((c) => c.premises.includes(id));
+					const ep = ctx.epistemicOf?.(id);
+					const lines = [
+						`### [${node.id}] ${node.name}`,
+						`Statement: ${node.statement}`,
+					];
+					if (node.aliases.length > 0) lines.push(`Aliases: ${node.aliases.slice(0, 4).join(" | ")}`);
+					if (ep) {
+						lines.push(`Epistemic state: ${ep.status} (retrievability ${Math.round(ep.retrievability * 100)}%, downstream dependents: ${ep.downstreamCount}, practice attempts: ${ep.practiceAttempts}, flashcard lapses: ${ep.lapses})`);
+					}
+					if (incoming.length > 0) {
+						lines.push("Derived from:");
+						for (const c of incoming.slice(0, 6)) {
+							const pStr = c.premises.map((p) => `[${p}] ${byId.get(p)?.name ?? p}`).join(" ∧ ");
+							lines.push(`  - ${pStr} ⟹ ${node.name}`);
+						}
+					}
+					if (outgoing.length > 0) {
+						lines.push("Supports / entails:");
+						for (const c of outgoing.slice(0, 6)) {
+							const pStr = c.premises.map((p) => byId.get(p)?.name ?? p).join(" ∧ ");
+							const conc = byId.get(c.conclusion);
+							lines.push(`  - ${pStr} ⟹ [${c.conclusion}] ${conc?.name ?? c.conclusion}`);
+						}
+					}
+					sections.push(lines.join("\n"));
+				}
+				return sections.join("\n\n");
+			}),
+		},
+		trace_prerequisites: {
+			name: "trace_prerequisites",
+			label: "trace_prerequisites",
+			description:
+				"Trace upstream prerequisite chains and downstream consequences around one proposition up to N hops.",
+			parameters: tracePrerequisitesInput,
+			execute: serverExecute("trace_prerequisites", tracePrerequisitesInput, async ({ id, depth }): Promise<string> => {
+				const graph = getGraph(ctx.graphStore);
+				const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+				const root = byId.get(id);
+				if (!root) return `Proposition "${id}" not found in the knowledge graph.`;
+				const maxDepth = depth ?? 3;
+				const upstream = new Map<string, number>();
+				const downstream = new Map<string, number>();
+
+				const upQueue: Array<[string, number]> = [[id, 0]];
+				while (upQueue.length > 0) {
+					const [cur, d] = upQueue.shift()!;
+					if (d >= maxDepth) continue;
+					for (const c of graph.chains) {
+						if (c.conclusion !== cur) continue;
+						for (const p of c.premises) {
+							if (p !== id && !upstream.has(p)) {
+								upstream.set(p, d + 1);
+								upQueue.push([p, d + 1]);
+							}
+						}
+					}
+				}
+				const downQueue: Array<[string, number]> = [[id, 0]];
+				while (downQueue.length > 0) {
+					const [cur, d] = downQueue.shift()!;
+					if (d >= maxDepth) continue;
+					for (const c of graph.chains) {
+						if (!c.premises.includes(cur)) continue;
+						if (c.conclusion !== id && !downstream.has(c.conclusion)) {
+							downstream.set(c.conclusion, d + 1);
+							downQueue.push([c.conclusion, d + 1]);
+						}
+					}
+				}
+				const fmt = (nid: string, hop: number) => {
+					const n = byId.get(nid);
+					const ep = ctx.epistemicOf?.(nid);
+					const tag = ep ? ` [${ep.status}, R=${Math.round(ep.retrievability * 100)}%]` : "";
+					return `  (hop ${hop}) [${nid}] ${n?.name ?? nid}${tag}: ${n?.statement ?? ""}`;
+				};
+				const lines = [`Target: [${root.id}] ${root.name}: ${root.statement}`];
+				lines.push(upstream.size > 0
+					? `Upstream foundations (${upstream.size}):\n${[...upstream.entries()].map(([nid, h]) => fmt(nid, h)).join("\n")}`
+					: "Upstream foundations: none (root proposition in current graph).");
+				lines.push(downstream.size > 0
+					? `Downstream consequences (${downstream.size}):\n${[...downstream.entries()].map(([nid, h]) => fmt(nid, h)).join("\n")}`
+					: "Downstream consequences: none.");
+				return lines.join("\n\n");
+			}),
+		},
+	};
+}
+
+/** Practice-specific graph tools: returns canonical IDs, full statements, and chains
+ *  so pickless practice sessions can ground problems and Composition chains properly. */
+export function practiceGraphTools(ctx: GraphToolContext): Record<string, AgentTool<any>> {
+	const deps = { chatStore: ctx.chatStore, graphStore: ctx.graphStore };
+	const base = proberGraphTools(ctx);
+	return {
+		...base,
+		list_propositions: {
+			name: "list_propositions",
+			label: "list_propositions",
+			description:
+				"List propositions born in one session with their canonical IDs, full statements, and reasoning chains so you can target and compose practice problems.",
+			parameters: listPropositionsInput,
+			execute: serverExecute("list_propositions", listPropositionsInput, async ({ session }): Promise<string> => {
+				const propositions = graphSessionPropositions(deps, session);
+				if (propositions.length === 0) {
+					return `No propositions born in session "${session}". Call list_sessions for the current ids.`;
+				}
+				const graph = getGraph(deps.graphStore);
+				const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+				const ids = new Set(propositions.map((p) => p.nodeId));
+				const lines = propositions.map((p) => {
+					const node = byId.get(p.nodeId);
+					const ep = ctx.epistemicOf?.(p.nodeId);
+					const tag = ep ? ` [${ep.status}, R=${Math.round(ep.retrievability * 100)}%]` : "";
+					return `- [${p.nodeId}] ${p.name}${tag}: ${node?.statement ?? ""}`;
+				});
+				const sessionChains = graph.chains.filter((c) => ids.has(c.conclusion) || c.premises.some((p) => ids.has(p)));
+				if (sessionChains.length > 0) {
+					lines.push("", "Reasoning chains:");
+					for (const c of sessionChains.slice(0, 30)) {
+						const pStr = c.premises.map((p) => `[${p}] ${byId.get(p)?.name ?? p}`).join(" ∧ ");
+						lines.push(`  ${pStr} ⟹ [${c.conclusion}] ${byId.get(c.conclusion)?.name ?? c.conclusion}`);
+					}
+				}
+				return `${propositions.length} proposition(s) in this session:\n${lines.join("\n")}`;
+			}),
+		},
+		...graphQueryTools(ctx),
+	};
+}
 
 export function proberGraphTools(ctx: GraphToolContext): Record<string, AgentTool<any>> {
 	const deps = { chatStore: ctx.chatStore, graphStore: ctx.graphStore };

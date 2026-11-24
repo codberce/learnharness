@@ -44,9 +44,83 @@ const STOP_WORDS = new Set((
 	"such than then when where each every any all also into through"
 ).split(" "));
 
+/** Formatting-only LaTeX macros that add high-IDF noise without semantic meaning. */
+const LATEX_NOISE_MACROS = new Set([
+	"frac", "dfrac", "tfrac", "mathrm", "mathbf", "mathit", "mathcal", "mathbb", "text", "textbf", "textit",
+	"left", "right", "big", "Big", "bigg", "Bigg", "quad", "qquad", "displaystyle", "limits", "operatorname",
+	"begin", "end", "aligned", "align", "pmatrix", "bmatrix", "vmatrix", "cases", "cdot", "times",
+]);
+
+/** Expand common math symbols and LaTeX operators into canonical searchable tokens
+ *  so `$F = ma$` shares signal with `"Force equals mass times acceleration"`. */
+function normalizeMathAndLatex(raw: string): string {
+	return raw
+		.replace(/\\(frac|dfrac|tfrac|mathrm|mathbf|mathit|mathcal|mathbb|text|textbf|textit|left|right|big|Big|bigg|Bigg|quad|qquad|displaystyle|limits|operatorname|begin|end)\b/g, " ")
+		.replace(/\\implies\b|⇒|=>/g, " implies ")
+		.replace(/\\iff\b|⇔|<=>/g, " iff equivalent ")
+		.replace(/\\leq?\b|≤/g, " leq ")
+		.replace(/\\geq?\b|≥/g, " geq ")
+		.replace(/\\neq?\b|≠/g, " neq ")
+		.replace(/\\approx\b|≈/g, " approx ")
+		.replace(/\\sum\b|∑/g, " sum ")
+		.replace(/\\prod\b|∏/g, " product ")
+		.replace(/\\int\b|∫/g, " integral ")
+		.replace(/\\partial\b|∂/g, " partial derivative ")
+		.replace(/\\nabla\b|∇/g, " gradient nabla ")
+		.replace(/\\infty\b|∞/g, " infinity ")
+		.replace(/\\in\b|∈/g, " element in ")
+		.replace(/\\subset(?:eq)?\b|⊆|⊂/g, " subset ")
+		.replace(/\\forall\b|∀/g, " forall ")
+		.replace(/\\exists\b|∃/g, " exists ")
+		.replace(/=/g, " equals ")
+		.replace(/\\([a-zA-Z]+)/g, " $1 ");
+}
+
+const IRREGULAR_STEMS: Record<string, string> = {
+	matrices: "matrix",
+	indices: "index",
+	vertices: "vertex",
+	axes: "axis",
+	bases: "basis",
+	theses: "thesis",
+	analyses: "analysis",
+	hypotheses: "hypothesis",
+	criteria: "criterion",
+	phenomena: "phenomenon",
+	eigenvalues: "eigenvalue",
+	eigenvectors: "eigenvector",
+	derivatives: "derivative",
+	integrals: "integral",
+	differentiates: "differentiate",
+	differentiating: "differentiate",
+	differentiated: "differentiate",
+	differentiation: "differentiate",
+};
+
+function lightStem(word: string): string {
+	if (word.length < 4) return word;
+	const irregular = IRREGULAR_STEMS[word];
+	if (irregular) return irregular;
+	if (word.endsWith("ies") && word.length > 4) return `${word.slice(0, -3)}y`;
+	if (word.endsWith("ing") && word.length > 5) return word.slice(0, -3);
+	if (word.endsWith("ed") && word.length > 4) return word.slice(0, -2);
+	if (word.endsWith("es") && word.length > 4 && /(s|x|z|ch|sh)es$/.test(word)) return word.slice(0, -2);
+	if (word.endsWith("s") && !word.endsWith("ss") && word.length > 4) return word.slice(0, -1);
+	return word;
+}
+
 function words(text: string): string[] {
-	return (text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
-		.filter((word) => !STOP_WORDS.has(word));
+	const normalized = normalizeMathAndLatex(text.normalize("NFKC")).toLowerCase();
+	const raw = (normalized.match(/[\p{L}\p{N}]+/gu) ?? []).filter(
+		(word) => !STOP_WORDS.has(word) && !LATEX_NOISE_MACROS.has(word),
+	);
+	const out: string[] = [];
+	for (const w of raw) {
+		out.push(w);
+		const stem = lightStem(w);
+		if (stem !== w) out.push(stem);
+	}
+	return out;
 }
 
 interface TextIndex {

@@ -1,4 +1,19 @@
-import { deleteGraphNode } from "@/src/server";
+import { emit } from "@/src/core";
+import { deleteGraphNode, editGraphNode, stores } from "@/src/server";
+
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+	const { id } = await params;
+	const body = (await req.json().catch(() => ({}))) as { name?: unknown; statement?: unknown };
+	const name = typeof body.name === "string" ? body.name : undefined;
+	const statement = typeof body.statement === "string" ? body.statement : undefined;
+	if (!name?.trim() && !statement?.trim()) {
+		return Response.json({ error: "Provide a non-empty name or statement" }, { status: 400 });
+	}
+	const updated = editGraphNode(stores.graphStore, id, { name, statement });
+	if (!updated) return Response.json({ error: "Node not found" }, { status: 404 });
+	emit("activity-changed", {});
+	return Response.json({ ok: true, node: updated.node });
+}
 
 /**
  * DELETE /api/graph/nodes/[id] — single-node deletion, FULL DEATH (owner
