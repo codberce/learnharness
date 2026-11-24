@@ -15,6 +15,7 @@
  * untouched until a catalog entry adopts them).
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { AUTH_FILE } from "../../config.ts";
@@ -23,10 +24,72 @@ import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { CUSTOM_AUTH_BINDING, parseCustomAuthBinding, type CustomAuthBinding } from "../core/custom-provider-auth.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
+const ENCRYPTED_FORMAT = "aes-256-gcm-v1";
+
+interface EncryptedAuthEnvelope {
+	_encrypted: typeof ENCRYPTED_FORMAT;
+	salt: string;
+	iv: string;
+	tag: string;
+	ciphertext: string;
+}
+
+function isEncryptedEnvelope(value: unknown): value is EncryptedAuthEnvelope {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const v = value as Record<string, unknown>;
+	return (
+		v._encrypted === ENCRYPTED_FORMAT &&
+		typeof v.salt === "string" &&
+		typeof v.iv === "string" &&
+		typeof v.tag === "string" &&
+		typeof v.ciphertext === "string"
+	);
+}
+
+/** Encrypt serialized auth.json plaintext using AES-256-GCM + scrypt key derivation. */
+export function encryptAuthPayload(plaintext: string, passphrase: string): string {
+	const salt = crypto.randomBytes(16);
+	const iv = crypto.randomBytes(12);
+	const key = crypto.scryptSync(passphrase, salt, 32);
+	const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+	const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+	const tag = cipher.getAuthTag();
+	const envelope: EncryptedAuthEnvelope = {
+		_encrypted: ENCRYPTED_FORMAT,
+		salt: salt.toString("base64"),
+		iv: iv.toString("base64"),
+		tag: tag.toString("base64"),
+		ciphertext: encrypted.toString("base64"),
+	};
+	return `${JSON.stringify(envelope, null, "\t")}\n`;
+}
+
+/** Decrypt auth.json text if wrapped in an AES-256-GCM envelope; plaintext passes through unchanged. */
+export function decryptAuthPayload(rawText: string, passphrase = process.env.LH_AUTH_PASSPHRASE): string {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(rawText);
+	} catch {
+		return rawText;
+	}
+	if (!isEncryptedEnvelope(parsed)) return rawText;
+	if (!passphrase) throw new Error("LH_AUTH_PASSPHRASE is required to decrypt auth.json");
+	const salt = Buffer.from(parsed.salt, "base64");
+	const iv = Buffer.from(parsed.iv, "base64");
+	const tag = Buffer.from(parsed.tag, "base64");
+	const ciphertext = Buffer.from(parsed.ciphertext, "base64");
+	const key = crypto.scryptSync(passphrase, salt, 32);
+	const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+	decipher.setAuthTag(tag);
+	const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+	return decrypted.toString("utf8");
+}
+
 /** The flat string→string map, or {} for absent/corrupt/non-object. */
 function readMap(): Record<string, string> {
 	try {
-		const raw = JSON.parse(fs.readFileSync(AUTH_FILE, "utf-8"));
+		const rawText = decryptAuthPayload(fs.readFileSync(AUTH_FILE, "utf-8"));
+		const raw = JSON.parse(rawText);
 		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
 		return Object.fromEntries(
 			Object.entries(raw).filter(([, v]) => typeof v === "string") as [string, string][],
@@ -42,7 +105,10 @@ function readMap(): Record<string, string> {
  *  the mode never exists relaxed on the final path. */
 function writeMap(map: Record<string, unknown>): void {
 	fs.mkdirSync(path.dirname(AUTH_FILE), { recursive: true });
-	writeFileAtomicSync(AUTH_FILE, `${JSON.stringify(map, null, "\t")}\n`, { mode: 0o600 });
+	const serialized = `${JSON.stringify(map, null, "\t")}\n`;
+	const passphrase = process.env.LH_AUTH_PASSPHRASE?.trim();
+	const payload = passphrase ? encryptAuthPayload(serialized, passphrase) : serialized;
+	writeFileAtomicSync(AUTH_FILE, payload, { mode: 0o600 });
 }
 
 export const authStore: AuthStore = {
@@ -69,7 +135,7 @@ export const authStore: AuthStore = {
  * survive custom-only updates, not just the ordinary string projection. */
 function readCustomMap(): Record<string, unknown> {
 	let text: string;
-	try { text = fs.readFileSync(AUTH_FILE, "utf8"); }
+	try { text = decryptAuthPayload(fs.readFileSync(AUTH_FILE, "utf8")); }
 	catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}; throw new Error("Custom authorization storage unavailable"); }
 	let raw: unknown;
 	try { raw = JSON.parse(text); } catch { throw new Error("Custom authorization storage unavailable"); }

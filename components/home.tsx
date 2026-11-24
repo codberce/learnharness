@@ -104,6 +104,18 @@ export function Home({
 	 *  Not enforcing any input format — the picks are a convenience. */
 	const [mode, setMode] = useState<"teach" | "practice" | "teachback">("teach");
 	const [homeView, setHomeView] = useState<"graph" | "dashboard">("graph");
+	useEffect(() => {
+		try {
+			const params = new URLSearchParams(window.location.search);
+			if (params.get("view") === "dashboard") setHomeView("dashboard");
+		} catch {}
+		const onSwitch = (ev: Event) => {
+			const detail = (ev as CustomEvent<"graph" | "dashboard">).detail;
+			if (detail === "graph" || detail === "dashboard") setHomeView(detail);
+		};
+		window.addEventListener("lh:home-view", onSwitch);
+		return () => window.removeEventListener("lh:home-view", onSwitch);
+	}, []);
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).

@@ -37,9 +37,20 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	// re-attach to a running turn; coverage is the chat view's ring meter.
 	// Snapshot bytes have a session-scoped endpoint; do not resend the whole image pool on every poll.
 	const { imageSnapshots: _imageSnapshots, ...record } = chat;
+	const afterMessageId = new URL(req.url).searchParams.get("after")?.trim();
+	let messages = chat.messages;
+	let deltaMeta: { delta: true; totalMessages: number; afterMessageId: string } | undefined;
+	if (afterMessageId) {
+		const idx = chat.messages.findIndex((m) => (m as { id?: string }).id === afterMessageId);
+		if (idx >= 0) {
+			messages = chat.messages.slice(idx + 1);
+			deltaMeta = { delta: true, totalMessages: chat.messages.length, afterMessageId };
+		}
+	}
 	return Response.json({
 		...record,
-		messages: chat.messages,
+		messages,
+		...(deltaMeta ?? {}),
 		pluginQuestionAvailability: pluginQuestionAvailabilityOf(chat, questionResolver),
 		pluginProblemAvailability: pluginProblemAvailabilityOf(chat, problemResolver),
 		pricing: sessionCost(chat),

@@ -61,14 +61,67 @@ export function apiRequestRefusal(request: Request, env: Record<string, string |
 	if (!desktopAPIAuthorized(request.headers, env)) return "Desktop API access requires the trusted LearnHarness window.";
 }
 
+/** Cookie name set by POST /api/auth/session when LH_ACCESS_TOKEN is configured. */
+export const ACCESS_TOKEN_COOKIE = "lh_access_token";
+
+function constantTimeMatch(actual: string, expected: string): boolean {
+	const a = Buffer.from(actual);
+	const b = Buffer.from(expected);
+	return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function readCookie(cookieHeader: string | null, name: string): string | undefined {
+	if (!cookieHeader) return undefined;
+	for (const segment of cookieHeader.split(";")) {
+		const idx = segment.indexOf("=");
+		if (idx <= 0) continue;
+		if (segment.slice(0, idx).trim() === name) {
+			try {
+				return decodeURIComponent(segment.slice(idx + 1).trim());
+			} catch {
+				return segment.slice(idx + 1).trim();
+			}
+		}
+	}
+	return undefined;
+}
+
+/** Optional daemon / remote-access bearer & cookie authentication.
+ * When LH_ACCESS_TOKEN is unset, returns true (zero-config localhost mode). */
+export function remoteTokenAuthorized(
+	headers: Headers,
+	env: Record<string, string | undefined> = process.env,
+): boolean {
+	const expected = env.LH_ACCESS_TOKEN?.trim();
+	if (!expected) return true;
+	const auth = headers.get("authorization");
+	if (auth && auth.toLowerCase().startsWith("bearer ")) {
+		const token = auth.slice(7).trim();
+		if (token && constantTimeMatch(token, expected)) return true;
+	}
+	const direct = headers.get("x-learnharness-token")?.trim();
+	if (direct && constantTimeMatch(direct, expected)) return true;
+	const cookie = readCookie(headers.get("cookie"), ACCESS_TOKEN_COOKIE);
+	if (cookie && constantTimeMatch(cookie, expected)) return true;
+	return false;
+}
+
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-/** Browser-only API gate: a Host check against DNS rebinding and a
- * cross-site check on writes. Writes without Origin or Sec-Fetch-Site come
- * from non-browser clients and are allowed. Returns the refusal, if any. */
+/** Browser-only API gate: a Host check against DNS rebinding, optional
+ * LH_ACCESS_TOKEN auth across all methods when running as a remote daemon,
+ * and a cross-site check on writes. Returns the refusal, if any. */
 export function browserAPIRefusal(request: Request, env: Record<string, string | undefined> = process.env): string | undefined {
 	if (!browserHostAllowed(request.headers.get("host") ?? new URL(request.url).host, env)) {
 		return "This host name is not allowed. Use localhost or an IP address, or add the name to LH_ALLOWED_HOSTS.";
+	}
+	if (env.LH_ACCESS_TOKEN?.trim()) {
+		let pathname = "";
+		try { pathname = new URL(request.url).pathname; } catch {}
+		const isSessionExchange = pathname === "/api/auth/session" && (request.method.toUpperCase() === "POST" || request.method.toUpperCase() === "DELETE");
+		if (!isSessionExchange && !remoteTokenAuthorized(request.headers, env)) {
+			return "API access token required. Provide Authorization: Bearer <token>, x-learnharness-token, or sign in via /api/auth/session.";
+		}
 	}
 	if (READ_METHODS.has(request.method.toUpperCase())) return;
 	const site = request.headers.get("sec-fetch-site");

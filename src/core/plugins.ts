@@ -131,6 +131,14 @@ export interface PluginTools {
 	 * than replacing host tools. Honor each tool execution's cancellation signal. */
 	create(context: PluginToolContext): AgentTool<any>[];
 }
+/** Host-managed atomic key-value storage scoped to one plugin's dataDirectory. */
+export interface PluginKeyValueStorage {
+	get<T = unknown>(key: string): T | undefined;
+	set(key: string, value: unknown): void;
+	delete(key: string): boolean;
+	keys(): string[];
+}
+
 /** Backend activation scope, once per enabled plugin per server, not per window.
  * Trusted Node code must cooperate with cancellation; no forced process isolation. */
 export interface PluginBackendContext {
@@ -139,6 +147,8 @@ export interface PluginBackendContext {
 	readonly directory: string;
 	/** Writable records: core-plugin-data/<id> or community plugins/<id>/data. */
 	readonly dataDirectory: string;
+	/** Host-managed atomic JSON key-value store scoped to this plugin's dataDirectory. */
+	readonly storage?: PluginKeyValueStorage;
 	/** Aborted when this backend activation ends. Recheck after awaits before
 	 * plugin-owned side effects; abort does not force-stop arbitrary code. */
 	readonly signal: AbortSignal;

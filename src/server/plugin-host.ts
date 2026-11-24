@@ -10,11 +10,50 @@ import type { PluginQuestionVariant } from "../core/plugin-questions.ts";
 import type { NativePluginQuestionDefinition } from "../agent/plugin-question-tools.ts";
 import { preparePluginProblemType, createPluginProblemParameters, type NativePluginProblemDefinition } from "../core/plugin-problems.ts";
 import type { NativePluginProblemContribution } from "../agent/plugin-problem-tools.ts";
-import type { PluginAgentKind, PluginBackendContext, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginManifest, PluginNotification, PluginToolContext, PluginTools } from "../core/plugins.ts";
+import type { PluginAgentKind, PluginBackendContext, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginKeyValueStorage, PluginLearningData, PluginManifest, PluginNotification, PluginToolContext, PluginTools } from "../core/plugins.ts";
+import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import type { PluginAgentService } from "../core/plugin-agents.ts";
 import type { PluginWorkerService } from "../core/plugin-workers.ts";
 import type { ServerEvent } from "../core/events.ts";
 import { safePluginDataDirectory } from "../store/plugin-data-paths.ts";
+
+/** Host-managed atomic JSON key-value store scoped to a plugin's dataDirectory. */
+export function createPluginKeyValueStorage(dataDirectory: string): PluginKeyValueStorage {
+	const file = path.join(dataDirectory, "kv-store.json");
+	const readAll = (): Record<string, unknown> => {
+		try {
+			const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+			return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+		} catch {
+			return {};
+		}
+	};
+	const writeAll = (data: Record<string, unknown>) => {
+		fs.mkdirSync(dataDirectory, { recursive: true });
+		writeFileAtomicSync(file, `${JSON.stringify(data, null, 2)}\n`);
+	};
+	return {
+		get<T = unknown>(key: string): T | undefined {
+			const data = readAll();
+			return Object.hasOwn(data, key) ? (data[key] as T) : undefined;
+		},
+		set(key: string, value: unknown): void {
+			const data = readAll();
+			data[key] = value;
+			writeAll(data);
+		},
+		delete(key: string): boolean {
+			const data = readAll();
+			if (!Object.hasOwn(data, key)) return false;
+			delete data[key];
+			writeAll(data);
+			return true;
+		},
+		keys(): string[] {
+			return Object.keys(readAll());
+		},
+	};
+}
 
 /** Expected host/transport failure. Exceptions thrown by plugin handlers stay ordinary 500 errors. */
 export class PluginHostError extends Error {
@@ -242,11 +281,12 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (manifest.backend) {
 				pluginRoot(pkg.rootDirectory);
 				const dataDirectory = safePluginDataDirectory(directory, manifest.id, coreData, true)!;
+				const storage = createPluginKeyValueStorage(dataDirectory);
 				const services = deps.createServices({ manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup });
 				cleanup(() => services.agents.dispose());
 				cleanup(() => services.workers.dispose());
 				const ctx: PluginBackendContext = {
-					manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup, ...services,
+					manifest, directory: pkg.directory, dataDirectory, storage, signal: activation.controller.signal, cleanup, ...services,
 					createBackgroundTool(context, definition) { requireLive(); return services.createBackgroundTool(context, definition); },
 					registerInstructions(contribution: PluginInstructions) {
 						requireLive();
@@ -571,6 +611,25 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			});
 		},
 		refresh: () => enqueue(async () => { assertOpen(); await initializeInternal(); await discover(readState(stateFile)); change(); }),
+		reload(id: string): Promise<void> {
+			return enqueue(async () => {
+				assertOpen();
+				await initializeInternal();
+				if (!PLUGIN_ID_PATTERN.test(id)) throw new PluginHostError(400, "Invalid plugin id");
+				const pkg = get(id);
+				const wasEnabled = pkg.info.enabled;
+				if (pkg.activation) {
+					delete pkg.contributionWarning;
+					await deactivate(pkg);
+				}
+				await discover(readState(stateFile));
+				const updated = packages.get(id);
+				if (updated && wasEnabled && !updated.blocked) {
+					await activate(updated);
+				}
+				change();
+			});
+		},
 		async call(id: string, operation: string, input?: unknown): Promise<unknown> {
 			assertOpen();
 			const pkg = get(id), activation = pkg.activation;
