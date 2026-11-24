@@ -60,6 +60,8 @@ export interface PracticeToolContext {
 export interface PracticeGate {
 	problemActive: boolean;
 	concludedThisTurn?: boolean;
+	/** Optional strict turn-pause enforcement after conclude (disabled by default so conclude → pose works in one turn). */
+	pauseAfterConclude?: boolean;
 }
 
 /** Seed the turn's gate from the record (result-aware activeProblemOf —
@@ -123,7 +125,7 @@ export function problemTool(
 /** One synchronous admission for native AND plugin poses; no await can split the gate. */
 export function admitPracticeProblem(gate: PracticeGate, input: { target?: string[] }, graphNodes?: PracticeToolContext["graphNodes"], toolName = "problem") {
 	if (gate.problemActive) return invalidInputResult(toolName, ["a problem is already active — call conclude on it before posing the next one"]);
-	if (gate.concludedThisTurn) return invalidInputResult(toolName, ["you just concluded a problem in this turn — say your closing words and end your turn; wait for the learner's explicit go-ahead before posing the next problem"]);
+	if (gate.pauseAfterConclude && gate.concludedThisTurn) return invalidInputResult(toolName, ["you just concluded a problem in this turn — say your closing words and end your turn; wait for the learner's explicit go-ahead before posing the next problem"]);
 	if (graphNodes && input.target?.length) {
 		const list = graphNodes();
 		const unknown = input.target.filter(target => resolveTargetId(target, list) === null);

@@ -94,6 +94,7 @@ describe("prober graph tools — registration", () => {
 			"ask_user_question",
 			"find",
 			"grep",
+			"inspect_nodes",
 			"list_propositions",
 			"list_sessions",
 			"ls",
@@ -102,6 +103,8 @@ describe("prober graph tools — registration", () => {
 			"probe_done",
 			"read",
 			"research",
+			"search_graph",
+			"trace_prerequisites",
 		]);
 	});
 });

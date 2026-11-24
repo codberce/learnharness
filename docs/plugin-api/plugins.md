@@ -21,6 +21,7 @@
 - [PluginInferenceRequest](#plugininferencerequest)
 - [PluginInfo](#plugininfo)
 - [PluginInstructions](#plugininstructions)
+- [PluginKeyValueStorage](#pluginkeyvaluestorage)
 - [PluginLearningData](#pluginlearningdata)
 - [PluginManifest](#pluginmanifest)
 - [PluginNotification](#pluginnotification)
@@ -253,6 +254,7 @@ export interface PluginBackendContext {
     readonly manifest: PluginManifest;
     readonly directory: string;
     readonly dataDirectory: string;
+    readonly storage?: PluginKeyValueStorage;
     readonly signal: AbortSignal;
     cleanup(dispose: PluginCleanup): void;
     learning: PluginLearningData;
@@ -272,13 +274,14 @@ export interface PluginBackendContext {
 }
 ```
 
-**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginKeyValueStorage](plugins.md#pluginkeyvaluestorage), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [manifest](#pluginbackendcontext-manifest)
 - [directory](#pluginbackendcontext-directory)
 - [dataDirectory](#pluginbackendcontext-datadirectory)
+- [storage](#pluginbackendcontext-storage)
 - [signal](#pluginbackendcontext-signal)
 - [cleanup](#pluginbackendcontext-cleanup)
 - [learning](#pluginbackendcontext-learning)
@@ -315,6 +318,14 @@ Writable records: core-plugin-data/<id> or community plugins/<id>/data.
 
 ```ts
 readonly dataDirectory: string;
+```
+
+### PluginBackendContext storage
+
+Host-managed atomic JSON key-value store scoped to this plugin's dataDirectory.
+
+```ts
+readonly storage?: PluginKeyValueStorage;
 ```
 
 ### PluginBackendContext signal
@@ -1487,6 +1498,73 @@ agents: PluginAgentKind[];
 ```ts
 text: string;
 ```
+
+## PluginKeyValueStorage
+
+Public SDK type, exported as `PluginKeyValueStorage`. Import with `import type`; the SDK has no runtime exports.
+
+Host-managed atomic key-value storage scoped to one plugin's dataDirectory.
+
+```ts
+export interface PluginKeyValueStorage {
+    get<T = unknown>(key: string): T | undefined;
+    set(key: string, value: unknown): void;
+    delete(key: string): boolean;
+    keys(): string[];
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [get](#pluginkeyvaluestorage-get)
+- [set](#pluginkeyvaluestorage-set)
+- [delete](#pluginkeyvaluestorage-delete)
+- [keys](#pluginkeyvaluestorage-keys)
+
+### PluginKeyValueStorage get
+
+```ts
+get<T = unknown>(key: string): T | undefined;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `key` | `string` |
+
+**Returns:** `T \| undefined`.
+
+### PluginKeyValueStorage set
+
+```ts
+set(key: string, value: unknown): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `key` | `string` |
+| `value` | `unknown` |
+
+**Returns:** `void`.
+
+### PluginKeyValueStorage delete
+
+```ts
+delete(key: string): boolean;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `key` | `string` |
+
+**Returns:** `boolean`.
+
+### PluginKeyValueStorage keys
+
+```ts
+keys(): string[];
+```
+
+**Returns:** `string[]`.
 
 ## PluginLearningData
 

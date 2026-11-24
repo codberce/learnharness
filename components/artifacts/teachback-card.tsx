@@ -13,15 +13,19 @@ interface TeachBackAssessment {
 
 export function TeachBackAssessCard({ part }: ArtifactPartProps) {
 	if (part.state !== "output-available") return null;
-	const data = part.output as TeachBackAssessment | undefined;
+	let raw: unknown = part.output;
+	if (typeof raw === "string") {
+		try { raw = JSON.parse(raw); } catch { raw = undefined; }
+	}
+	const data = (raw ?? part.input) as TeachBackAssessment | undefined;
 	if (!data || typeof data.topic !== "string") return null;
 	const score = typeof data.clarityScore === "number" ? Math.round(data.clarityScore) : 0;
 	const tone =
 		score >= 85
-			? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+			? "text-success border-success/30 bg-success/10"
 			: score >= 60
-				? "text-amber-400 border-amber-500/30 bg-amber-500/10"
-				: "text-red-400 border-red-500/30 bg-red-500/10";
+				? "text-warning border-warning/30 bg-warning/10"
+				: "text-error border-error/30 bg-error/10";
 	return (
 		<div data-testid="teachback-assess-card" className="my-2 rounded-xl border bg-card p-4 text-card-foreground shadow-xs">
 			<div className="flex items-center justify-between gap-2">
@@ -41,7 +45,7 @@ export function TeachBackAssessCard({ part }: ArtifactPartProps) {
 
 			{Array.isArray(data.explainedPremises) && data.explainedPremises.length > 0 && (
 				<div className="mt-3">
-					<div className="mb-1 flex items-center gap-1 text-[11px] font-medium text-emerald-400">
+					<div className="mb-1 flex items-center gap-1 text-[11px] font-medium text-success">
 						<CheckCircle2Icon className="size-3.5" /> Explained clearly
 					</div>
 					<ul className="space-y-1 pl-5 text-xs text-muted-foreground list-disc">
@@ -52,7 +56,7 @@ export function TeachBackAssessCard({ part }: ArtifactPartProps) {
 
 			{Array.isArray(data.handwavedGaps) && data.handwavedGaps.length > 0 && (
 				<div className="mt-3">
-					<div className="mb-1 flex items-center gap-1 text-[11px] font-medium text-amber-400">
+					<div className="mb-1 flex items-center gap-1 text-[11px] font-medium text-warning">
 						<AlertTriangleIcon className="size-3.5" /> Hand-waved or missing links
 					</div>
 					<ul className="space-y-1 pl-5 text-xs text-muted-foreground list-disc">

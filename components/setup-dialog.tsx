@@ -489,11 +489,14 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 					<div className="flex flex-col px-6 py-5">{keysBody}</div>
 				) : (
 					<div className="flex flex-col gap-4 overflow-y-auto px-6 py-5" data-testid="setup-stage-pickers">
-						<div className="flex flex-wrap items-center justify-between gap-2">
-							<p className="text-xs text-muted-foreground">
-								Pick the model for each tier, or auto-fill recommended defaults from your keyed providers.
-							</p>
-							{availableAll.length > 0 && (
+						<p className="text-xs text-muted-foreground">
+							Pick the model for each tier. All three are required before chats can start.
+						</p>
+						{availableAll.length > 0 && (
+							<div className="flex items-center justify-between gap-2">
+								<span className="text-[11px] text-muted-foreground">
+									Or auto-fill recommended defaults from your keyed providers:
+								</span>
 								<button
 									type="button"
 									data-testid="setup-auto-preset"
@@ -502,12 +505,12 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 								>
 									Auto-fill recommended
 								</button>
-							)}
-						</div>
+							</div>
+						)}
 						{!visionModelsAvailable && availableAll.length > 0 && (
-							<p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+							<div role="status" className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
 								No image-capable model found on your keyed providers — you can still proceed now (visual inspection will fall back until you add a vision model).
-							</p>
+							</div>
 						)}
 						{SLOT_ORDER.map((slot) => {
 							const entry = picked[slot];

@@ -52,7 +52,7 @@ describe("v0.8 Milestone 2 storage modernization, FTS5, and bounded digests", ()
 			};
 			const chatFile = path.join(chatsDir, `${chat.id}.json`);
 			fs.writeFileSync(chatFile, JSON.stringify(chat));
-			const listed = listChatsIndexed(chatsDir, (id) => (id === chat.id ? chat : null), dbPath);
+			const listed = listChatsIndexed(chatsDir, (id) => (id === chat.id ? chat : null), dbPath, true);
 			assert.ok(listed);
 			assert.equal(listed.length, 1);
 			assert.equal(listed[0]!.title, "Quantum Harmonic Oscillator");

@@ -1164,9 +1164,11 @@ export function GraphView({
 			})
 			.catch((err) => console.error("[graph] fetch failed:", err));
 		fetch("/api/epistemic")
-			.then((res) => (res.ok ? (res.json() as Promise<EpistemicSnapshot>) : null))
-			.then((data) => {
-				if (!cancelled && data) setEpistemic(data);
+			.then((res) => (res.ok ? res.json() : null))
+			.then((data: { epistemic?: EpistemicSnapshot; nodes?: EpistemicSnapshot["nodes"] } | null) => {
+				if (cancelled || !data) return;
+				const snap = data.epistemic ?? (data.nodes ? (data as unknown as EpistemicSnapshot) : null);
+				if (snap) setEpistemic(snap);
 			})
 			.catch(() => {});
 		return () => {
@@ -1497,10 +1499,11 @@ export function GraphView({
 		const renderer = rendererRef.current;
 		const positions = posRef.current;
 		if (!renderer || !snapshot || snapshot.nodes.length === 0 || !positions) return;
+		const propositions = Array.isArray(snapshot.propositions) ? snapshot.propositions : [];
 		let maxDegree = 0;
 		let minCreated = Infinity;
 		let maxCreated = -Infinity;
-		for (const n of snapshot.propositions) {
+		for (const n of propositions) {
 			const e = epistemic?.nodes[n.id];
 			const deg = (e?.premiseLoad ?? 0) + (e?.downstreamCount ?? 0);
 			if (deg > maxDegree) maxDegree = deg;
@@ -1513,7 +1516,7 @@ export function GraphView({
 		if (!Number.isFinite(minCreated)) minCreated = 0;
 		if (!Number.isFinite(maxCreated)) maxCreated = 1;
 		const bounds = { maxDegree, minCreated, maxCreated };
-		const propById = new Map(snapshot.propositions.map((p) => [p.id, p]));
+		const propById = new Map(propositions.map((p) => [p.id, p]));
 		renderer.setData({
 			nodes: snapshot.nodes.map((n) => {
 				const prop = propById.get(n.id);
@@ -1527,7 +1530,7 @@ export function GraphView({
 				};
 			}),
 			edges: snapshot.edges.map((e) => ({ from: e.from, to: e.to })),
-			logicalEdges: snapshot.logicalEdges.map((e) => ({ from: e.from, to: e.to })),
+			logicalEdges: (snapshot.logicalEdges ?? []).map((e) => ({ from: e.from, to: e.to })),
 			impLinks: snapshot.impLinks,
 			clusters: snapshot.clusters.map((c) => ({ id: c.id, label: c.label, members: c.members })),
 			colors: {

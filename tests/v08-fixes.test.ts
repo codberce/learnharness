@@ -94,8 +94,8 @@ describe("v0.8 Milestone 1 critical bug & security fixes", () => {
 		assert.equal(isIsolatedPageRequestAllowed("https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"), true);
 	});
 
-	it("PracticeGate blocks posing a new problem in the same turn after conclude", async () => {
-		const gate: PracticeGate = { problemActive: true, concludedThisTurn: false };
+	it("PracticeGate blocks posing a new problem in the same turn after conclude when pauseAfterConclude is enabled", async () => {
+		const gate: PracticeGate = { problemActive: true, concludedThisTurn: false, pauseAfterConclude: true };
 		const tool = concludeTool(gate);
 		await tool.execute("tc_1", {
 			outcome: "solved",

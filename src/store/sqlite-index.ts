@@ -29,10 +29,14 @@ function handles(): Map<string, DbHandle> {
 	return (g.__lhSqliteIndex ??= new Map());
 }
 
-function openIndex(dbPath = PATHS.indexDb): DatabaseSync | null {
+function openIndex(dbPath = PATHS.indexDb, createIfMissing = true): DatabaseSync | null {
 	const resolved = path.resolve(dbPath);
 	const existing = handles().get(resolved);
-	if (existing) return existing.db;
+	if (existing) {
+		if (!createIfMissing && !fs.existsSync(resolved)) return null;
+		return existing.db;
+	}
+	if (!createIfMissing && !fs.existsSync(resolved)) return null;
 	try {
 		fs.mkdirSync(path.dirname(resolved), { recursive: true });
 		const db = new DatabaseSync(resolved);
@@ -188,8 +192,9 @@ export function listChatsIndexed(
 	chatsDir: string,
 	loadChat: (id: string) => ChatRecord | null,
 	dbPath = PATHS.indexDb,
+	createIfMissing = false,
 ): ChatSummary[] | null {
-	const db = openIndex(dbPath);
+	const db = openIndex(dbPath, createIfMissing);
 	if (!db) return null;
 	try {
 		fs.mkdirSync(chatsDir, { recursive: true });
@@ -300,8 +305,9 @@ export function listJobIdsForChatIndexed(
 	chatId: string,
 	loadJob: (id: string) => JobRecord | null,
 	dbPath = PATHS.indexDb,
+	createIfMissing = false,
 ): string[] | null {
-	const db = openIndex(dbPath);
+	const db = openIndex(dbPath, createIfMissing);
 	if (!db) return null;
 	try {
 		fs.mkdirSync(jobsDir, { recursive: true });

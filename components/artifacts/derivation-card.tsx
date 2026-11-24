@@ -190,8 +190,8 @@ export function DerivationBuilderCard({
 				<div
 					className={`mt-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
 						grade.exact
-							? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
-							: "border-amber-500/40 bg-amber-500/10 text-amber-300"
+							? "border-success/40 bg-success/10 text-success"
+							: "border-warning/40 bg-warning/10 text-warning"
 					}`}
 				>
 					{grade.exact ? <CheckCircle2Icon className="size-4 shrink-0" /> : <XCircleIcon className="size-4 shrink-0" />}
@@ -226,7 +226,11 @@ export function DerivationBuilderCard({
 
 export function DerivationArtifactCard({ part }: ArtifactPartProps) {
 	if (part.state !== "output-available") return null;
-	const exercise = part.output as DerivationExercise | undefined;
+	let raw: unknown = part.output;
+	if (typeof raw === "string") {
+		try { raw = JSON.parse(raw); } catch { raw = undefined; }
+	}
+	const exercise = (raw ?? part.input) as DerivationExercise | undefined;
 	if (!exercise || !Array.isArray(exercise.steps) || !Array.isArray(exercise.correctOrder)) return null;
 	return <DerivationBuilderCard exercise={exercise} seedKey={part.toolCallId || exercise.title} />;
 }

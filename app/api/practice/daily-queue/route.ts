@@ -1,6 +1,17 @@
 import { chainsForSelection, formatChainLine, newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { createChat, getEpistemicSnapshot, getGraph, readSettingsRecord, stores } from "@/src/server";
 
+/** Preview the prioritized Daily Adaptive Practice Queue without creating a chat yet. */
+export async function GET(req: Request) {
+	const limitRaw = Number(new URL(req.url).searchParams.get("limit") ?? 12);
+	const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 1), 32) : 12;
+	const { epistemic } = getEpistemicSnapshot();
+	return Response.json({
+		queue: epistemic.dailyQueue.slice(0, limit),
+		total: epistemic.dailyQueue.length,
+	});
+}
+
 /** 1-Click Autonomous Daily Adaptive Practice Queue:
  *  Selects an interleaved set of high-blast-radius decaying premises,
  *  misconceptions, and newly taught cold-transfer targets directly from the

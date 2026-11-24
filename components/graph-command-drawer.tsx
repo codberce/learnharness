@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+function navigateTo(url: string) {
+	if (typeof window !== "undefined") window.location.assign(url);
+}
 import {
 	AlertTriangleIcon,
 	CheckIcon,
@@ -115,11 +117,11 @@ export function GraphCommandToolbar({
 	epistemic: EpistemicSnapshot | null;
 }) {
 	const activeMeta = GRAPH_LENSES.find((l) => l.id === lens) ?? GRAPH_LENSES[0]!;
-	const fragileCount = (epistemic?.counts.fragile ?? 0) + (epistemic?.counts.misconceived ?? 0);
+	const fragileCount = (epistemic?.counts?.fragile ?? 0) + (epistemic?.counts?.misconceived ?? 0);
 	return (
 		<div
 			data-testid="graph-command-toolbar"
-			className="lh-no-drag absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-col gap-1.5"
+			className="lh-no-drag absolute top-14 left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-col gap-1.5"
 		>
 			<div className="flex flex-wrap items-center gap-1.5 rounded-xl border bg-card/90 p-1 shadow-lg backdrop-blur">
 				<div className="flex items-center gap-0.5" role="tablist" aria-label="Graph visual lens">
@@ -162,7 +164,7 @@ export function GraphCommandToolbar({
 					title="Discover cross-session logical links"
 					className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 				>
-					<SparklesIcon className="size-3.5 text-amber-400" />
+					<SparklesIcon className="size-3.5 text-warning" />
 					<span className="hidden sm:inline">Bridges</span>
 				</button>
 			</div>
@@ -190,7 +192,6 @@ export function LassoSelectionBar({
 	onClear: () => void;
 	onMerged: () => void;
 }) {
-	const router = useRouter();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	if (selectedIds.size === 0) return null;
@@ -212,7 +213,7 @@ export function LassoSelectionBar({
 			});
 			const body = await res.json();
 			if (!res.ok) throw new Error(body.error ?? "Could not start practice session.");
-			router.push(`/chat/${body.id}`);
+			navigateTo(`/chat/${body.id}`);
 		} catch (e) {
 			setError(e instanceof Error ? e.message : String(e));
 		} finally {
@@ -348,7 +349,7 @@ export function BridgeSynthesizerModal({
 			<div className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border bg-card p-4 shadow-2xl">
 				<div className="flex items-center justify-between gap-2 pb-3">
 					<div className="flex items-center gap-2">
-						<SparklesIcon className="size-4 text-amber-400" />
+						<SparklesIcon className="size-4 text-warning" />
 						<h2 className="text-sm font-semibold">Cross-Session Bridge Synthesizer</h2>
 					</div>
 					<button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1 text-muted-foreground hover:bg-accent">
@@ -419,12 +420,12 @@ export function BridgeSynthesizerModal({
 }
 
 const STATUS_BADGE: Record<NodeEpistemicState["status"], { label: string; cls: string }> = {
-	solid: { label: "Solid", cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30" },
+	solid: { label: "Solid", cls: "bg-success/15 text-success border-success/30" },
 	retrievable: { label: "Retrievable", cls: "bg-sky-500/15 text-sky-400 border-sky-500/30" },
 	"lesson-active": { label: "In Lesson", cls: "bg-blue-500/15 text-blue-400 border-blue-500/30" },
-	decaying: { label: "Decaying", cls: "bg-amber-500/15 text-amber-400 border-amber-500/30" },
-	fragile: { label: "Fragile", cls: "bg-red-500/15 text-red-400 border-red-500/30" },
-	misconceived: { label: "Misconceived", cls: "bg-red-500/20 text-red-300 border-red-500/40" },
+	decaying: { label: "Decaying", cls: "bg-warning/15 text-warning border-warning/30" },
+	fragile: { label: "Fragile", cls: "bg-error/15 text-error border-error/30" },
+	misconceived: { label: "Misconceived", cls: "bg-error/20 text-error border-error/40" },
 	untested: { label: "Untested", cls: "bg-muted text-muted-foreground border-border" },
 };
 
@@ -445,7 +446,6 @@ export function NodeActionDrawerContent({
 	onClose: () => void;
 	children: React.ReactNode;
 }) {
-	const router = useRouter();
 	const [editing, setEditing] = useState(false);
 	const [merging, setMerging] = useState(false);
 	const [editName, setEditName] = useState(node.name);
@@ -555,7 +555,7 @@ export function NodeActionDrawerContent({
 			});
 			const body = await res.json();
 			if (!res.ok) throw new Error(body.error ?? "Failed to create practice session.");
-			router.push(`/chat/${body.id}`);
+			navigateTo(`/chat/${body.id}`);
 		} catch (e) {
 			setFeedback(e instanceof Error ? e.message : String(e));
 		} finally {
@@ -603,7 +603,7 @@ export function NodeActionDrawerContent({
 				`lh:prefill:${body.id}`,
 				`Build outward from my proposition "${node.name}": ${node.statement}\nWhat are the key consequences, deeper proofs, or next concepts I should derive from this?`,
 			);
-			router.push(`/chat/${body.id}`);
+			navigateTo(`/chat/${body.id}`);
 		} catch (e) {
 			setFeedback(e instanceof Error ? e.message : String(e));
 		} finally {
@@ -637,7 +637,7 @@ export function NodeActionDrawerContent({
 			</div>
 
 			{epistemic && epistemic.sandFoundations.length > 0 && (
-				<div className="mb-2 flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-300">
+				<div className="mb-2 flex items-start gap-1.5 rounded-lg border border-warning/30 bg-warning/10 px-2 py-1.5 text-[11px] text-warning">
 					<AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
 					<span>
 						Shaky foundation: depends on {epistemic.sandFoundations.map((id) => nodeMap.get(id)?.name ?? id).join(", ")}.
@@ -769,7 +769,7 @@ export function NodeActionDrawerContent({
 				<div className="mt-3 flex flex-col gap-1.5 border-t pt-2.5">
 					{incomingChains.length > 0 && (
 						<div>
-							<div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-amber-400/90">
+							<div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-warning/90">
 								Derived from ({incomingChains.length})
 							</div>
 							{incomingChains.map((c) => (

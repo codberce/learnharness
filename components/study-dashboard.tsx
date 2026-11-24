@@ -99,7 +99,7 @@ export function StudyDashboard({
 						setSearchHits(
 							raw.map((item: Record<string, unknown>, idx: number) => ({
 								id: String(item.id ?? idx),
-								kind: item.kind === "node" ? "node" : "chat",
+								kind: item.kind === "node" || item.kind === "proposition" ? "node" : "chat",
 								title: String(item.title ?? item.name ?? "Result"),
 								snippet: String(item.snippet ?? item.statement ?? ""),
 								chatId: typeof item.chatId === "string" ? item.chatId : typeof item.id === "string" ? item.id : undefined,
@@ -162,7 +162,7 @@ export function StudyDashboard({
 		: 0;
 
 	return (
-		<div data-testid="study-dashboard" className="h-full overflow-y-auto px-4 pt-16 pb-44 sm:px-8">
+		<div data-testid="study-dashboard" className="h-full overflow-y-auto px-4 pt-16 pb-24 sm:px-8 md:pb-12">
 			<div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
 				{/* Header + Full-Text Search */}
 				<div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -262,14 +262,14 @@ export function StudyDashboard({
 							{epistemic ? `${Math.round(epistemic.averageRetrievability * 100)}%` : "—"}
 						</div>
 						<div className="mt-0.5 text-[11px] text-muted-foreground">
-							{epistemic ? `${epistemic.counts.solid} solid · ${epistemic.counts.fragile + epistemic.counts.misconceived} fragile` : "Derived live"}
+							{epistemic?.counts ? `${epistemic.counts.solid ?? 0} solid · ${(epistemic.counts.fragile ?? 0) + (epistemic.counts.misconceived ?? 0)} fragile` : "Derived live"}
 						</div>
 					</div>
 
 					<div className="rounded-xl border bg-card p-3.5">
 						<div className="flex items-center justify-between text-xs text-muted-foreground">
 							<span>Due Flashcards</span>
-							<SparklesIcon className="size-3.5 text-amber-400" />
+							<SparklesIcon className="size-3.5 text-warning" />
 						</div>
 						<div className="mt-1.5 text-2xl font-semibold tabular-nums">{dueFlashcardCount}</div>
 						<div className="mt-0.5 text-[11px] text-muted-foreground">
@@ -344,7 +344,7 @@ export function StudyDashboard({
 					{/* Top Fragile Foundations (Blast Radius) */}
 					<section className="flex flex-col rounded-xl border bg-card p-4">
 						<div className="flex items-center gap-2">
-							<AlertTriangleIcon className="size-4 text-amber-400" />
+							<AlertTriangleIcon className="size-4 text-warning" />
 							<h2 className="text-sm font-semibold">Fragile Foundations (Blast Radius)</h2>
 						</div>
 						<div className="mt-3 flex flex-col gap-1.5">
@@ -354,7 +354,7 @@ export function StudyDashboard({
 								</p>
 							) : (
 								fragileNodes.map((node) => (
-									<div key={node.nodeId} className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2">
+									<div key={node.nodeId} className="flex items-center justify-between gap-2 rounded-lg border border-warning/25 bg-warning/5 px-3 py-2">
 										<div className="min-w-0">
 											<div className="truncate text-xs font-medium">{node.name}</div>
 											<div className="text-[10px] text-muted-foreground">
@@ -364,7 +364,7 @@ export function StudyDashboard({
 										<button
 											type="button"
 											onClick={() => void startAdaptivePractice([node.nodeId], `Repair: ${node.name}`)}
-											className="shrink-0 rounded-md border border-amber-500/40 px-2 py-1 text-[11px] text-amber-300 hover:bg-amber-500/15"
+											className="shrink-0 rounded-md border border-warning/40 px-2 py-1 text-[11px] text-warning hover:bg-warning/15"
 										>
 											Repair
 										</button>

@@ -97,6 +97,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginInferenceRequest](plugins.md#plugininferencerequest) | `plugins` |
 | [PluginInfo](plugins.md#plugininfo) | `plugins` |
 | [PluginInstructions](plugins.md#plugininstructions) | `plugins` |
+| [PluginKeyValueStorage](plugins.md#pluginkeyvaluestorage) | `plugins` |
 | [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops) | `plugin-ui` |
 | [PluginLearningData](plugins.md#pluginlearningdata) | `plugins` |
 | [PluginManifest](plugins.md#pluginmanifest) | `plugins` |
@@ -256,4 +257,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **140 public types**, **57 supporting declarations**, **894 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **141 public types**, **57 supporting declarations**, **899 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

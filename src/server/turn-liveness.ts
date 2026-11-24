@@ -46,7 +46,7 @@ function owners(): Map<string, TurnOwner> {
 
 const inFlight = registry();
 const MAX_TURN_MS = 30 * 60_000;
-const MAX_PREPARING_MS = 10 * 60_000;
+const MAX_PREPARING_MS = 4 * 60 * 60_000;
 
 /**
  * Mark a turn as starting. Returns false if one is already running for the

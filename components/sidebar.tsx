@@ -148,8 +148,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 		void window.lh?.getZoom?.().then(setZoomVar);
 
 		const stored = localStorage.getItem(STORAGE_KEY);
-		// Default: open (first run introduces the sidebar).
-		setOpen(stored === null ? true : stored === "1");
+		// Default: open on desktop (>= 768px), collapsed on narrow mobile viewports so content owns the screen.
+		setOpen(stored === null ? (typeof window !== "undefined" ? window.innerWidth >= 768 : true) : stored === "1");
 		setMounted(true);
 		return () => off?.();
 	}, []);

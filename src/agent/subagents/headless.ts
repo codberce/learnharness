@@ -471,18 +471,27 @@ function svgViewport(svg: string, opts: RenderSvgOptions): { width: number; heig
 	if (opts.width && opts.height) return { width: opts.width, height: opts.height };
 	// Match ONLY the opening <svg ...> tag so child elements like <rect width="100"> never shadow it.
 	const openTag = svg.match(/<svg\b[^>]*>/i)?.[0] ?? "";
-	let width = Number(openTag.match(/\bwidth\s*=\s*["']?(\d+(?:\.\d+)?)(?:px)?["']?/i)?.[1]);
-	let height = Number(openTag.match(/\bheight\s*=\s*["']?(\d+(?:\.\d+)?)(?:px)?["']?/i)?.[1]);
-	if (!(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0)) {
+	const wAttr = Number(openTag.match(/\bwidth\s*=\s*["']?(\d+(?:\.\d+)?)(?:px)?["']?/i)?.[1]);
+	const hAttr = Number(openTag.match(/\bheight\s*=\s*["']?(\d+(?:\.\d+)?)(?:px)?["']?/i)?.[1]);
+	let width = Number.isFinite(wAttr) && wAttr > 0 ? wAttr : 0;
+	let height = Number.isFinite(hAttr) && hAttr > 0 ? hAttr : 0;
+	if (!(width > 0 && height > 0)) {
 		const vb = openTag.match(/\bviewBox\s*=\s*["']\s*[-+\d.]+\s+[-+\d.]+\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*["']/i);
-		if (vb) {
-			if (!(Number.isFinite(width) && width > 0)) width = Number(vb[1]);
-			if (!(Number.isFinite(height) && height > 0)) height = Number(vb[2]);
+		const vbW = vb ? Number(vb[1]) : 0;
+		const vbH = vb ? Number(vb[2]) : 0;
+		if (vbW > 0 && vbH > 0) {
+			if (width > 0) height = Math.round(width * (vbH / vbW));
+			else if (height > 0) width = Math.round(height * (vbW / vbH));
+			else {
+				// ViewBox-only SVG scales cleanly to the 900px default width preserving aspect ratio.
+				width = 900;
+				height = Math.round(900 * (vbH / vbW));
+			}
 		}
 	}
 	return {
-		width: Math.ceil(Number.isFinite(width) && width > 0 ? width : 900),
-		height: Math.ceil(Number.isFinite(height) && height > 0 ? height : 700),
+		width: Math.ceil(width > 0 ? width : 900),
+		height: Math.ceil(height > 0 ? height : 700),
 	};
 }
 
