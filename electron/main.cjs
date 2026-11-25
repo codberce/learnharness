@@ -136,7 +136,12 @@ if (process.argv.includes("--browser-service")) {
 	if (!app.requestSingleInstanceLock()) {
 		app.quit();
 	} else {
-		app.on("second-instance", () => {
+		app.on("second-instance", (_event, argv) => {
+			if (argv.includes("--remote-host")) return;
+			if (BrowserWindow.getAllWindows().length === 0 && reopenWindow) {
+				reopenWindow();
+				return;
+			}
 			const win = BrowserWindow.getAllWindows()[0];
 			if (win) {
 				if (win.isMinimized()) win.restore();
@@ -148,6 +153,17 @@ if (process.argv.includes("--browser-service")) {
 }
 
 let serverProcess = null;
+const remoteEnabled = () => fs.existsSync(path.join(app.getPath("userData"), "remote-enabled"));
+const remoteDescriptor = () => path.join(app.getPath("userData"), "remote-host.json");
+function publishRemoteHost(origin) {
+	if (!remoteEnabled()) return;
+	const target = remoteDescriptor(), temp = `${target}.${process.pid}.tmp`;
+	fs.writeFileSync(temp, JSON.stringify({ pid: process.pid, origin, capability: desktopAPISecret, restartSignal: "SIGUSR2" }), { mode: 0o600 });
+	fs.renameSync(temp, target);
+}
+function removeRemoteHost() {
+	try { if (JSON.parse(fs.readFileSync(remoteDescriptor(), "utf8")).pid === process.pid) fs.unlinkSync(remoteDescriptor()); } catch {}
+}
 let chatgpt = null;
 let chatgptChild = null;
 let subscriptions = null;
@@ -277,6 +293,7 @@ function waitUntilUp(url, tries = 150) {
 }
 
 function killServer() {
+	removeRemoteHost();
 	chatgpt?.close();
 	subscriptions?.close();
 	if (!serverProcess) return;
@@ -537,6 +554,7 @@ function installUpdateNow() {
 }
 
 function setupAutoUpdater() {
+	if (process.env.LH_MANAGED_UPDATES === "1") { log("auto-update: managed by launch-time customization updater"); reportUpdateStatus("disabled"); return; }
 	if (!app.isPackaged) {
 		log("auto-update: dev build — updater disabled");
 		reportUpdateStatus("disabled");
@@ -666,6 +684,7 @@ function installMenu() {
 
 async function main() {
 	app.on("window-all-closed", () => {
+		if (remoteEnabled()) return;
 		chatgpt?.pause();
 		subscriptions?.pause();
 		// macOS convention: the app stays resident, reactivated from the Dock.
@@ -674,6 +693,8 @@ async function main() {
 
 	// The child must not outlive us — cover every quit path.
 	app.on("before-quit", killServer);
+	// The local launcher requests a graceful idle restart after staging an update.
+	process.on("SIGUSR2", () => { if (remoteEnabled()) app.quit(); });
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 
@@ -722,6 +743,7 @@ async function main() {
 		await startServer(new URL(url).port);
 		await waitUntilUp(url);
 		log(`server up: ${url}`);
+		publishRemoteHost(url);
 	} else {
 		log(`dev mode: ${devUrl} — waiting for server`);
 		const { waitForDevServer } = require("./dev-server-readiness.cjs");
@@ -819,24 +841,30 @@ async function main() {
 		nativeTheme.themeSource = themeSourceFor(appearance.mode);
 		for (const win of BrowserWindow.getAllWindows()) applyChrome(win);
 	});
-	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
+	let firstWindowOpened = false;
+	reopenWindow = () => {
+		chatgpt?.resume(); subscriptions?.resume();
+		if (firstWindowOpened) return createWindow(url);
+		firstWindowOpened = true;
+		return createWindow(url, firstWindow => {
+			const fromFirstWindow = event => !firstWindow.isDestroyed() && event.sender === firstWindow.webContents &&
+				trustedSender(event, new URL(url).origin, BrowserWindow);
+			let messages;
+			if (app.isPackaged && !devUrl) {
+				const { dismissalStore, startMessages } = require("./startup-messages.cjs");
+				messages = startMessages(firstWindow, dismissalStore(app.getPath("userData")));
+			}
+			ipcMain.handle("lh:startup-message:take", event => messages && fromFirstWindow(event) ? messages.take() : null);
+			ipcMain.handle("lh:startup-message:dismiss", (event, id) => !!messages && fromFirstWindow(event) && messages.dismiss(id));
+		});
+	};
 	app.on("activate", () => {
 		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();
 	});
-	createWindow(url, firstWindow => {
-		const fromFirstWindow = event => !firstWindow.isDestroyed() && event.sender === firstWindow.webContents &&
-			trustedSender(event, new URL(url).origin, BrowserWindow);
-		let messages;
-		if (app.isPackaged && !devUrl) {
-			const { dismissalStore, startMessages } = require("./startup-messages.cjs");
-			messages = startMessages(firstWindow, dismissalStore(app.getPath("userData")));
-		}
-		ipcMain.handle("lh:startup-message:take", event => messages && fromFirstWindow(event) ? messages.take() : null);
-		ipcMain.handle("lh:startup-message:dismiss", (event, id) => !!messages && fromFirstWindow(event) && messages.dismiss(id));
-	});
-	log(`window open: ${url}`);
-	// Startup + 24h checks stay main-owned and read the current preference.
-	// No renderer subscription is required; late loads retrieve the snapshot.
+	if (!process.argv.includes("--remote-host")) {
+		reopenWindow();
+		log(`window open: ${url}`);
+	} else log("remote host ready in background");
 	if (autoUpdater) {
 		checkForUpdates();
 		setInterval(() => checkForUpdates(), UPDATE_CHECK_INTERVAL_MS);

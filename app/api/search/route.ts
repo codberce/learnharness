@@ -9,10 +9,11 @@
  * pinned-engine-key-missing case).
  */
 
-import { searchStatus } from "@/src/server";
+import { refreshGeminiSearchStatus, searchStatus } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+	await refreshGeminiSearchStatus();
 	return Response.json(searchStatus());
 }

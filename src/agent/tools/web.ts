@@ -162,7 +162,7 @@ export function createWebTools(
 				if (!provider) {
 					return (
 						"web_search is not available: no search engine is configured. " +
-						"Set a Tavily, Brave, Exa, Firecrawl, or Ollama search API key in settings. Report in your brief that web search is unavailable."
+						"Set a search API key in settings, or start the local Gemini subscription bridge. Report in your brief that web search is unavailable."
 					);
 				}
 				try {

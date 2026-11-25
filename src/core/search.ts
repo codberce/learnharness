@@ -6,13 +6,11 @@
  * store (the curated key catalog), and the server composes the live adapter.
  *
  * Owner decisions baked here:
- *  - NO default engine in the factory record: an engine is live iff its
- *    key is present. With a key, the engine auto-activates (the user never
- *    chooses an engine to make search work — setting the key is enough);
- *    agent.search.engine is only an explicit preference.
- *  - Nothing silently falls back: no engine live = search is honestly
- *    unavailable (the tool says so). Research remains available keylessly
- *    through web_fetch for known URLs.
+ *  - A configured search key activates automatically; an explicit engine
+ *    pin still wins. When no engine is pinned or keyed, the local Gemini
+ *    subscription bridge can supply search.
+ *  - An explicit engine never silently falls back. Research also remains
+ *    available through web_fetch for known URLs.
  *
  * Pure types, the engine table + protocol docs only (browser-safe, no node
  * imports): the adapters are server-side (src/server/search.ts) and arrive
@@ -49,7 +47,7 @@ export function isSearchEngineId(value: unknown): value is SearchEngineId {
  *  callers see only this. `search` throws on failure (adapters map HTTP
  *  errors to clear Error messages); the tool layer catches and reports. */
 export interface SearchProvider {
-	id: SearchEngineId;
+	id: SearchEngineId | "gemini";
 	search(query: string, count: number): Promise<SearchHit[]>;
 }
 
@@ -58,7 +56,7 @@ export interface SearchProvider {
 export interface SearchStatus {
 	available: boolean;
 	/** The active engine (null when unavailable). */
-	engine: SearchEngineId | null;
+	engine: SearchEngineId | "gemini" | null;
 	/** The one-line reason for the state (status text for the UI). */
 	reason: string;
 }

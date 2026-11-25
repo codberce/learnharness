@@ -5,8 +5,8 @@
  * agent-layer tool both read.
  *
  * Owner decisions (2026-09-20) baked in:
- *  - NO default engine: an engine is live iff its key is present (auth
- *    store or env — env wins, keyed via server/keys.ts keyValue).
+ *  - A search key activates its provider; without a pin or key, the local
+ *    Gemini subscription bridge may provide search.
  *  - Setting a key is ALL the user does — auto-detection: explicit
  *    agent.search.engine pins the preference (when several keys are
  *    present the order is Tavily → Brave → Exa → Firecrawl → Ollama);
@@ -22,6 +22,7 @@
 import { SEARCH_ENGINES, type SearchEngineId, type SearchHit, type SearchProvider, type SearchStatus } from "../core/search.ts";
 import { keyValue } from "./keys.ts";
 import { effectiveSettings } from "./stores.ts";
+import { geminiSearchAvailable, geminiSearchProvider } from "./gemini-search.ts";
 
 /** The wire-callable shape the adapters close over (tests inject a stub). */
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
@@ -279,10 +280,11 @@ export function resolveSearchEngineFor(
  *  settings record's pin + the auth store fresh each call, so a key saved
  *  mid-session activates on the next check (no restart). */
 export function searchStatus(): SearchStatus {
-	const { available, engine, reason } = resolveSearchEngineFor(
-		effectiveSettings().agent.search?.engine,
-		engineKeys(),
-	);
+	const pinned = effectiveSettings().agent.search?.engine;
+	const { available, engine, reason } = resolveSearchEngineFor(pinned, engineKeys());
+	if (!available && !pinned && geminiSearchAvailable()) {
+		return { available: true, engine: "gemini", reason: "Search via your Gemini subscription (automatic)" };
+	}
 	return { available, engine, reason };
 }
 
@@ -295,8 +297,9 @@ export function searchAvailable(): boolean {
  *  the tool layer (Teacher stream) calls this once per search, so key
  *  rotations take effect immediately. */
 export function searchProvider(): SearchProvider | null {
-	const resolved = resolveSearchEngineFor(effectiveSettings().agent.search?.engine, engineKeys());
-	if (!resolved.available || !resolved.key) return null;
+	const pinned = effectiveSettings().agent.search?.engine;
+	const resolved = resolveSearchEngineFor(pinned, engineKeys());
+	if (!resolved.available || !resolved.key) return !pinned && geminiSearchAvailable() ? geminiSearchProvider() : null;
 	switch (resolved.engine) {
 		case "tavily":
 			return tavilyProvider(resolved.key);

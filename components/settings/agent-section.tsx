@@ -901,7 +901,7 @@ export function AgentSection({
 				})()}
 				{(() => {
 					const engine = agent?.search?.engine ?? null;
-					const anyKey = SEARCH_ENGINES.some(({ id }) => engineKeys[id] === true);
+					const anyKey = SEARCH_ENGINES.some(({ id }) => engineKeys[id] === true) || search?.engine === "gemini";
 					const open = openMenu?.target === "search";
 					return (
 						<SettingsRow

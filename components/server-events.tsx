@@ -121,7 +121,13 @@ export function useNotifyHub() { return useContext(EventsContext); }
 
 export function ServerEventsProvider({ children, connect }: { children: ReactNode; connect?: () => NotifySource }) {
 	const hub = useMemo(() => createNotifyHub(), []);
-	useEffect(() => wireSource((connect ?? openEventsChannel)(), hub), [hub, connect]);
+	useEffect(() => {
+        const close = wireSource((connect ?? openEventsChannel)(), hub);
+        const resume = () => { if (document.visibilityState === "visible") hub.fireOpen(); };
+        window.addEventListener("focus", resume); window.addEventListener("online", resume);
+        document.addEventListener("visibilitychange", resume);
+        return () => { close(); window.removeEventListener("focus", resume); window.removeEventListener("online", resume); document.removeEventListener("visibilitychange", resume); };
+    }, [hub, connect]);
 	return <EventsContext.Provider value={hub}>{children}</EventsContext.Provider>;
 }
 

@@ -1409,6 +1409,12 @@ export function Chat({
 	// re-enter the in-flight watch (the 1500ms fallback poll adopts at
 	// settle) instead of leaving the session blind until the next send's
 	// 409 merge-retry heals it. One record check per error transition.
+	const errorRef = useRef(error);
+	errorRef.current = error;
+	const nativeMessagesCountRef = useRef(nativeMessages.length);
+	nativeMessagesCountRef.current = nativeMessages.length;
+	const statusRef = useRef(status);
+	statusRef.current = status;
 	const prevErrorStatusRef = useRef(status);
 	useEffect(() => {
 		const was = prevErrorStatusRef.current;
@@ -1418,17 +1424,29 @@ export function Chat({
 		void (async () => {
 			try {
 				const record = await readRecord({ adoption: "none", isCurrent: () => !cancelled });
-				if (!record) return;
-				if (record.turnInFlight === true) setTurnInFlight(true);
-				else void syncFromServer();
+				if (!record || cancelled) return;
+				const dropped = errorRef.current?.message === "The connection dropped before the turn completed.";
+				if (record.turnInFlight === true) {
+					if (dropped) {
+						clearError();
+						attachToRunningTurn();
+					} else {
+						setTurnInFlight(true);
+					}
+				} else if (dropped && !record.turnError) {
+					clearError();
+					void resumeStream();
+				} else {
+					void syncFromServer();
+				}
 			} catch {
-				/* transient — the banner stands; the next send's merge-retry heals */
+				/* transient — the banner stands; reconnect resync or next send heals */
 			}
 		})();
 		return () => {
 			cancelled = true;
 		};
-	}, [status, readRecord, syncFromServer]);
+	}, [status, readRecord, syncFromServer, clearError, attachToRunningTurn, resumeStream]);
 
 	// ── Central job observability (contracts.ts "THE ASYNC PROTOCOL" §4) ──
 	// ONE fetch of /api/jobs drives every job surface (transcript dispatch
@@ -1526,8 +1544,29 @@ export function Chat({
 			fetchJobsRef.current();
 		}, 250);
 	});
-	// Reconnect catch-up: events missed while the channel was down.
-	useServerResync(() => fetchJobsRef.current());
+	// Reconnect catch-up: events missed while the channel was down, plus
+	// healing dropped mobile streams once the app or network returns.
+	useServerResync(() => {
+		fetchJobsRef.current();
+		if (localStreamRef.current) return;
+		void readRecord({ adoption: "none" })
+			.then((record) => {
+				if (!record || localStreamRef.current) return;
+				const dropped =
+					statusRef.current === "error" &&
+					errorRef.current?.message === "The connection dropped before the turn completed.";
+				if (record.turnInFlight === true) {
+					if (dropped) clearError();
+					attachToRunningTurn();
+				} else if (dropped && !record.turnError) {
+					clearError();
+					void resumeStream();
+				} else if (record.messages.length > nativeMessagesCountRef.current) {
+					void syncFromServer();
+				}
+			})
+			.catch(() => {});
+	});
 	useEffect(
 		() => () => {
 			if (fetchDebounceRef.current) clearTimeout(fetchDebounceRef.current);
@@ -1542,8 +1581,6 @@ export function Chat({
 	// 1500ms fallback record poll: discovery is no longer a polling window
 	// that can expire. Handlers read REFS, not closure state — events fire
 	// between renders, and a ref holds the live value at event time.
-	const statusRef = useRef(status);
-	statusRef.current = status;
 	/** Fix B (2026-10-02): turn-settled arrived for OUR OWN turn — the
 	 * record is durable (endTurn fires only after persistTurn); the ready
 	 * flip consumes this flag to canonize the view onto the record. See the
