@@ -39,9 +39,37 @@ describe("v0.8 Milestone 8 Headless Daemon Auth, Encryption, PWA & Plugin API v2
 		assert.equal(remoteTokenAuthorized(badReq.headers, env), false);
 		assert.ok(browserAPIRefusal(badReq, env));
 
-		// Session exchange POST /api/auth/session bypasses the gate so the browser can sign in
+		// Session status GET & login POST /api/auth/session bypass the token gate so the browser can unlock
+		const statusReq = new Request("http://localhost:3000/api/auth/session", { method: "GET" });
+		assert.equal(browserAPIRefusal(statusReq, env), undefined);
 		const loginReq = new Request("http://localhost:3000/api/auth/session", { method: "POST" });
 		assert.equal(browserAPIRefusal(loginReq, env), undefined);
+
+		// Tailscale HTTPS reverse proxy: X-Forwarded-Proto: https + allowed host accepts matching https Origin
+		const tsEnv = {
+			LH_ACCESS_TOKEN: "super-secret-daemon-token-123",
+			LH_ALLOWED_HOSTS: "learnharness-pc.tail2c7038.ts.net",
+		};
+		const tsPost = new Request("http://learnharness-pc.tail2c7038.ts.net:8443/api/auth/session", {
+			method: "POST",
+			headers: {
+				host: "learnharness-pc.tail2c7038.ts.net:8443",
+				"x-forwarded-proto": "https",
+				origin: "https://learnharness-pc.tail2c7038.ts.net:8443",
+				"sec-fetch-site": "same-origin",
+			},
+		});
+		assert.equal(browserAPIRefusal(tsPost, tsEnv), undefined);
+		const tsSpoof = new Request("http://learnharness-pc.tail2c7038.ts.net:8443/api/auth/session", {
+			method: "POST",
+			headers: {
+				host: "learnharness-pc.tail2c7038.ts.net:8443",
+				"x-forwarded-proto": "https",
+				origin: "https://evil.example",
+				"sec-fetch-site": "same-origin",
+			},
+		});
+		assert.match(browserAPIRefusal(tsSpoof, tsEnv) ?? "", /Cross-site/);
 	});
 
 	it("encryptAuthPayload / decryptAuthPayload round-trips AES-256-GCM and preserves legacy plaintext", () => {

@@ -118,7 +118,8 @@ export function browserAPIRefusal(request: Request, env: Record<string, string |
 	if (env.LH_ACCESS_TOKEN?.trim()) {
 		let pathname = "";
 		try { pathname = new URL(request.url).pathname; } catch {}
-		const isSessionExchange = pathname === "/api/auth/session" && (request.method.toUpperCase() === "POST" || request.method.toUpperCase() === "DELETE");
+		const method = request.method.toUpperCase();
+		const isSessionExchange = pathname === "/api/auth/session" && (method === "GET" || method === "POST" || method === "DELETE");
 		if (!isSessionExchange && !remoteTokenAuthorized(request.headers, env)) {
 			return "API access token required. Provide Authorization: Bearer <token>, x-learnharness-token, or sign in via /api/auth/session.";
 		}
@@ -126,7 +127,16 @@ export function browserAPIRefusal(request: Request, env: Record<string, string |
 	if (READ_METHODS.has(request.method.toUpperCase())) return;
 	const site = request.headers.get("sec-fetch-site");
 	const origin = request.headers.get("origin");
-	if ((site !== null && site !== "same-origin") || (origin !== null && origin !== subscriptionRequestOrigin(request))) {
+	const expectedOrigin = subscriptionRequestOrigin(request);
+	const forwardedHttps =
+		request.headers.get("x-forwarded-proto")?.toLowerCase() === "https" &&
+		Boolean(env.LH_ALLOWED_HOSTS?.trim() || env.LH_ACCESS_TOKEN?.trim());
+	const httpsOrigin =
+		forwardedHttps && expectedOrigin?.startsWith("http://")
+			? `https://${expectedOrigin.slice("http://".length)}`
+			: undefined;
+	const originMatches = origin === null || origin === expectedOrigin || (httpsOrigin !== undefined && origin === httpsOrigin);
+	if ((site !== null && site !== "same-origin") || !originMatches) {
 		return "Cross-site requests to the LearnHarness API are not allowed.";
 	}
 }

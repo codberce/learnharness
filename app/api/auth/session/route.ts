@@ -3,9 +3,11 @@ import { ACCESS_TOKEN_COOKIE, remoteTokenAuthorized } from "@/src/server";
 
 export async function GET(request: Request) {
 	const tokenRequired = Boolean(process.env.LH_ACCESS_TOKEN?.trim());
+	const remoteUrl = process.env.LH_REMOTE_URL?.trim() || null;
 	return Response.json({
 		tokenRequired,
 		authenticated: remoteTokenAuthorized(request.headers),
+		...(remoteUrl ? { remoteUrl } : {}),
 	});
 }
 
