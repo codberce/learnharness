@@ -66,6 +66,8 @@ All three platforms support in-app updates.
 
 ## Development and support
 
+> **Fork v0.8:** This fork adds the Derived Epistemic State Engine, Study Command Center Dashboard, 5-lens Graph Command Center, SQLite WAL+FTS5 search index, FSRS-6 parameter optimizer & AI-graded typed recall, isolated JS coding sandbox, Drawing Pad sketch tools + handwriting-to-LaTeX OCR, Feynman Teach-Back, Interactive Derivation Builder, inline session branching, Mobile PWA + camera capture, and `LH_ACCESS_TOKEN` / encrypted `auth.json` security. See [CHANGELOG-v0.8.md](CHANGELOG-v0.8.md) for the complete list and environment variables.
+
 ```bash
 npm ci
 npm run plugins:setup
