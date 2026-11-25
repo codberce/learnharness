@@ -533,7 +533,7 @@ export function SettingsDialogBody({
 										>
 											<Toggle
 												label="Read aloud (TTS)"
-												checked={record.general?.ttsEnabled ?? true}
+												checked={record.general?.ttsEnabled === true}
 												onChange={(on) => {
 													try { localStorage.setItem("lh:tts-enabled", on ? "1" : "0"); } catch {}
 													window.dispatchEvent(new CustomEvent("lh:tts-pref-changed", { detail: on }));

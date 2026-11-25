@@ -65,21 +65,14 @@
 
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import Link from "next/link";
 import { GraphFolderFilterControl, useGraphFolderSelection } from "@/components/graph-folder-filter";
 import { useSourceDirectory } from "@/components/source-directory";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider } from "@/components/settings/controls";
-import { ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, type EpistemicSnapshot, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
-import {
-	BridgeSynthesizerModal,
-	computeLensNodeStyle,
-	GraphCommandToolbar,
-	LassoSelectionBar,
-	NodeActionDrawerContent,
-	type GraphLens,
-} from "@/components/graph-command-drawer";
+import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
@@ -1031,10 +1024,6 @@ export function GraphView({
 	const cardRef = useRef<HTMLDivElement | null>(null);
 	const { resolvedMode, colors } = useAppearance();
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
-	const [epistemic, setEpistemic] = useState<EpistemicSnapshot | null>(null);
-	const [lens, setLens] = useState<GraphLens>("session");
-	const [bridgesOpen, setBridgesOpen] = useState(false);
-	const [lassoIds, setLassoIds] = useState<ReadonlySet<string>>(() => new Set());
 	const [selected, setSelected] = useState<Selection | null>(null);
 	// The latest snapshot for the renderer's click callbacks (they are
 	// constructed once, so they read through this ref, never a closure).
@@ -1164,14 +1153,6 @@ export function GraphView({
 				if (!cancelled) setSnapshot(data);
 			})
 			.catch((err) => console.error("[graph] fetch failed:", err));
-		fetch("/api/epistemic")
-			.then((res) => (res.ok ? res.json() : null))
-			.then((data: { epistemic?: EpistemicSnapshot; nodes?: EpistemicSnapshot["nodes"] } | null) => {
-				if (cancelled || !data) return;
-				const snap = data.epistemic ?? (data.nodes ? (data as unknown as EpistemicSnapshot) : null);
-				if (snap) setEpistemic(snap);
-			})
-			.catch(() => {});
 		return () => {
 			cancelled = true;
 		};
@@ -1465,10 +1446,6 @@ export function GraphView({
 						body: JSON.stringify(positions),
 					}).catch((err) => console.error("[graph] positions commit failed", err));
 				},
-				onLassoSelect: (nodeIds) => {
-					setSelected(null);
-					setLassoIds(new Set(nodeIds));
-				},
 			},
 			initialCamera,
 		);
@@ -1500,36 +1477,13 @@ export function GraphView({
 		const renderer = rendererRef.current;
 		const positions = posRef.current;
 		if (!renderer || !snapshot || snapshot.nodes.length === 0 || !positions) return;
-		const propositions = Array.isArray(snapshot.propositions) ? snapshot.propositions : [];
-		let maxDegree = 0;
-		let minCreated = Infinity;
-		let maxCreated = -Infinity;
-		for (const n of propositions) {
-			const e = epistemic?.nodes[n.id];
-			const deg = (e?.premiseLoad ?? 0) + (e?.downstreamCount ?? 0);
-			if (deg > maxDegree) maxDegree = deg;
-			const ts = Date.parse(n.createdAt);
-			if (Number.isFinite(ts)) {
-				if (ts < minCreated) minCreated = ts;
-				if (ts > maxCreated) maxCreated = ts;
-			}
-		}
-		if (!Number.isFinite(minCreated)) minCreated = 0;
-		if (!Number.isFinite(maxCreated)) maxCreated = 1;
-		const bounds = { maxDegree, minCreated, maxCreated };
-		const propById = new Map(propositions.map((p) => [p.id, p]));
 		renderer.setData({
-			nodes: snapshot.nodes.map((n) => {
-				const prop = propById.get(n.id);
-				const visual = prop ? computeLensNodeStyle(lens, prop, epistemic?.nodes[n.id], bounds) : {};
-				return {
-					id: n.id,
-					x: positions.get(n.id)?.x ?? 0,
-					y: positions.get(n.id)?.y ?? 0,
-					label: n.name,
-					...visual,
-				};
-			}),
+			nodes: snapshot.nodes.map((n) => ({
+				id: n.id,
+				x: positions.get(n.id)?.x ?? 0,
+				y: positions.get(n.id)?.y ?? 0,
+				label: n.name,
+			})),
 			edges: snapshot.edges.map((e) => ({ from: e.from, to: e.to })),
 			logicalEdges: (snapshot.logicalEdges ?? []).map((e) => ({ from: e.from, to: e.to })),
 			impLinks: snapshot.impLinks,
@@ -1544,15 +1498,11 @@ export function GraphView({
 			// Match the app typography (Geist via the body's stack).
 			fontFamily: getComputedStyle(document.body).fontFamily,
 		});
-	}, [snapshot, isEmpty, resolvedMode, colors, lens, epistemic]);
+	}, [snapshot, isEmpty, resolvedMode, colors]);
 
 	useEffect(() => {
 		rendererRef.current?.setSelectedId(selected?.node.id ?? null);
 	}, [selected, isEmpty]);
-
-	useEffect(() => {
-		rendererRef.current?.setSelectedIds(lassoIds);
-	}, [lassoIds, isEmpty]);
 
 	// Feed #2 — settings: just marks the frame dirty. No rebuild, no
 	// re-layout, no camera touch (the whole point of the new renderer).
@@ -1698,7 +1648,7 @@ export function GraphView({
 			    against the full-bleed parent) — the row NEVER wraps (owner
 			    rejected the two-row fold); in narrow windows the search is
 			    the flexible element and shrinks instead. */}
-			<div className="lh-no-drag lh-wco-floating absolute right-2 top-2 z-10 flex max-w-[calc(100%-9.75rem)] sm:max-w-[calc(100%-5.5rem)] flex-col items-end gap-2">
+			<div className="lh-no-drag lh-wco-floating absolute right-2 top-2 z-10 flex max-w-[calc(100%-6rem)] sm:max-w-[calc(100%-5.5rem)] flex-col items-end gap-2">
 			{/* z-20 (2026-09-20): the row paints above the cost number below
 			    it — without this, the later-in-DOM cost control layered over
 			    the settings/coverage dropdowns (owner report), still hoverable
@@ -1749,26 +1699,7 @@ export function GraphView({
 			))}
 			</div>
 
-			{!isEmpty && (
-				<GraphCommandToolbar
-					lens={lens}
-					onLensChange={setLens}
-					onFitView={() => rendererRef.current?.fit()}
-					onOpenBridges={() => setBridgesOpen(true)}
-					epistemic={epistemic}
-				/>
-			)}
-			{!isEmpty && snapshot && (
-				<LassoSelectionBar
-					selectedIds={lassoIds}
-					nodes={snapshot.propositions}
-					onClear={() => setLassoIds(new Set())}
-					onMerged={() => setRefreshTick((t) => t + 1)}
-				/>
-			)}
-			<BridgeSynthesizerModal open={bridgesOpen} onClose={() => setBridgesOpen(false)} />
-
-			{selected && !isEmpty && snapshot && (
+			{selected && !isEmpty && (
 				<div
 					ref={cardRef}
 					// Positioned imperatively in the layout effect above; hidden
@@ -1777,26 +1708,39 @@ export function GraphView({
 					// lh-no-drag: the card is placed anywhere on the canvas —
 					// when it lands in the top strip it must stay interactive
 					// over home.tsx's drag surface (2026-09-17).
-					className="lh-no-drag absolute z-20 w-96 max-w-[calc(100%-1rem)] rounded-xl border bg-card/95 p-4 text-left shadow-xl backdrop-blur"
+					className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-xl border bg-card p-4 text-left shadow-lg"
 				>
-					<NodeActionDrawerContent
-						node={selected.node}
-						sourceIds={selected.sourceIds}
-						snapshot={snapshot}
-						epistemic={epistemic?.nodes[selected.node.id]}
-						onClose={() => setSelected(null)}
-						onFocusNode={(nodeId) => {
-							const target = snapshot.propositions.find((n) => n.id === nodeId);
-							if (!target) return;
-							setSelected({
-								node: target,
-								sourceIds: snapshot.nodeSessions[target.id] ?? [],
-								anchor: selected.anchor,
-							});
-						}}
-					>
-						<NodeCardText name={selected.node.name} statement={selected.node.statement} />
-					</NodeActionDrawerContent>
+					<NodeCardText name={selected.node.name} statement={selected.node.statement} />
+					{selected.sourceIds.length > 0 ? (
+						<div className="mt-3 flex flex-col gap-1">
+							<div className="text-xs text-muted-foreground">Sessions</div>
+							{selected.sourceIds.map((sourceId) => {
+								if (snapshot?.fileSources?.[sourceId] !== undefined) {
+									return (
+										<div key={sourceId} className="flex items-center gap-1.5">
+											<FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+											<span className="min-w-0 flex-1 truncate px-2 py-1.5 text-sm text-muted-foreground">
+												{snapshot.fileSources[sourceId]}
+											</span>
+										</div>
+									);
+								}
+								return (
+									<div key={sourceId} className="flex items-center gap-1.5">
+										<Link
+											href={propositionSessionHref(selected.node, sourceId)}
+											scroll={false}
+											className="min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-sm text-foreground transition-colors hover:bg-accent"
+										>
+											{snapshot?.sessions[sourceId] ?? sourceId}
+										</Link>
+									</div>
+								);
+							})}
+						</div>
+					) : (
+						<div className="mt-3 text-xs text-muted-foreground">No sessions recorded.</div>
+					)}
 				</div>
 			)}
 			{/* The chain table overlay (chains-overlay plan, 2026-09-29):

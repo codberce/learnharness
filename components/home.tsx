@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
-import { CornerDownLeftIcon, DumbbellIcon, GraduationCapIcon, LayoutDashboardIcon, WaypointsIcon } from "lucide-react";
+import { CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { StudyDashboard } from "@/components/study-dashboard";
@@ -325,7 +325,7 @@ export function Home({
 						turns={[] as TurnUsage[]}
 						leadingSlot={
 							<div className="flex shrink-0 items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">
-								{(["teach", "practice", "teachback"] as const).map((m) => (
+								{(["teach", "practice"] as const).map((m) => (
 									<button
 										key={m}
 										type="button"
@@ -338,8 +338,8 @@ export function Home({
 												: "text-muted-foreground hover:text-foreground")
 										}
 									>
-										{m === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" /> : m === "teachback" ? <GraduationCapIcon aria-hidden="true" className="size-3" /> : null}
-										{m === "teach" ? "Teach" : m === "practice" ? "Practice" : "Teach-Back"}
+										{m === "practice" && <DumbbellIcon aria-hidden="true" className="size-3" />}
+										{m === "teach" ? "Teach" : "Practice"}
 									</button>
 								))}
 							</div>
@@ -360,26 +360,6 @@ export function Home({
 				    sits the header's top gap from the left edge. */}
 				<div className="pointer-events-auto contents">
 					<SidebarToggle />
-				</div>
-				<div className="lh-no-drag pointer-events-auto flex items-center gap-0.5 rounded-xl border bg-card/85 p-0.5 shadow-sm backdrop-blur" data-testid="home-view-switch">
-					<button
-						type="button"
-						data-testid="home-view-graph"
-						onClick={() => setHomeView("graph")}
-						className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors ${homeView === "graph" ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:text-foreground"}`}
-					>
-						<WaypointsIcon className="size-3.5" />
-						<span className="hidden sm:inline">Graph</span>
-					</button>
-					<button
-						type="button"
-						data-testid="home-view-dashboard"
-						onClick={() => setHomeView("dashboard")}
-						className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors ${homeView === "dashboard" ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:text-foreground"}`}
-					>
-						<LayoutDashboardIcon className="size-3.5" />
-						<span className="hidden sm:inline">Dashboard</span>
-					</button>
 				</div>
 				{/* The graph's folder filter portals here (view only; graph
 				    rendering on). Empty when GraphView renders no control. */}

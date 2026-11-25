@@ -70,7 +70,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, BookOpenIcon, DumbbellIcon, GitBranchIcon, GraduationCapIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, DumbbellIcon, GraduationCapIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -816,7 +816,7 @@ export function Chat({
 	capturedImagesRef.current = capturedImages;
 	const [editingBranchMsg, setEditingBranchMsg] = useState<{ id: string; text: string } | null>(null);
 	const [branchingInline, setBranchingInline] = useState(false);
-	const [ttsEnabled, setTtsEnabled] = useState(true);
+	const [ttsEnabled, setTtsEnabled] = useState(false);
 	useEffect(() => {
 		try {
 			const v = localStorage.getItem("lh:tts-enabled");
@@ -1823,54 +1823,6 @@ export function Chat({
 				    practice never extracts, so an ever-filling ring with no
 				    run behind it would lie. */}
 					{kind !== "practice" && kind !== "teachback" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
-					<Hint label="Compile session into Markdown textbook chapter" side="bottom">
-						<button
-							type="button"
-							data-testid="compile-notes-btn"
-							onClick={async (e) => {
-								blurAfterPointerClick(e);
-								try {
-									const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/compile-notes`);
-									if (!res.ok) return;
-									const data = (await res.json()) as { filename?: string; markdown?: string };
-									if (!data.markdown) return;
-									const blob = new Blob([data.markdown], { type: "text/markdown;charset=utf-8" });
-									const url = URL.createObjectURL(blob);
-									const a = document.createElement("a");
-									a.href = url;
-									a.download = data.filename ?? "chapter-notes.md";
-									a.click();
-									URL.revokeObjectURL(url);
-								} catch {}
-							}}
-							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/80 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground"
-						>
-							<BookOpenIcon className="size-3" aria-hidden />
-							<span className="hidden md:inline">Notes</span>
-						</button>
-					</Hint>
-					<Hint label="Fork this session into a new exploratory branch" side="bottom">
-						<button
-							type="button"
-							data-testid="branch-session-btn"
-							onClick={async (e) => {
-								blurAfterPointerClick(e);
-								try {
-									const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/branch`, {
-										method: "POST",
-										headers: { "content-type": "application/json" },
-										body: JSON.stringify({}),
-									});
-									const body = (await res.json()) as { id?: string };
-									if (res.ok && body.id) router.push(`/chat/${body.id}`);
-								} catch {}
-							}}
-							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/80 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground"
-						>
-							<GitBranchIcon className="size-3" aria-hidden />
-							<span className="hidden md:inline">Branch</span>
-						</button>
-					</Hint>
 					{/* Practice / Teach-Back sessions: quiet mode tag instead of phase chip. */}
 					{kind === "practice" ? (
 						<span

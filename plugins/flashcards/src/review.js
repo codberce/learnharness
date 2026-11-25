@@ -81,7 +81,6 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
       container.append(root);
       let cardScope = null, timer = null, revealAction = null, rateAction = null, advanceAction = null, undoAction = null, revealed = false;
       let lastReviewId = null;
-      let typedRecallEnabled = false;
       const focusOwned = () => {
         if (!content.signal.aborted && root.contains(document.activeElement)) root.focus({ preventScroll: true });
       };
@@ -160,85 +159,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
           }
           const ticket = result.ticket;
           const { answer, actions, error } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
-          // Leech warning banner with Diagnose & Repair + Source link (v0.8)
-          if (ticket.isLeech) {
-            const leechBar = el("div", "fc-leech-banner");
-            leechBar.append(el("span", "fc-leech-text", `Leech (${ticket.lapses} lapses) — repeated misses suggest a conceptual gap.`));
-            const repairBtn = el("button", "fc-inline-btn fc-leech-btn", "Diagnose & Repair");
-            repairBtn.type = "button";
-            repairBtn.addEventListener("click", async () => {
-              repairBtn.disabled = true;
-              try {
-                const res = await fetch("/api/flashcards/bridge", {
-                  method: "POST",
-                  headers: { "content-type": "application/json" },
-                  body: JSON.stringify({ action: "repair-session", propositionId: ticket.propositionId }),
-                });
-                const body = await res.json();
-                const nextChatId = body.id || body.chatId;
-                if (res.ok && nextChatId) {
-                  close();
-                  window.location.href = `/chat/${nextChatId}`;
-                } else {
-                  error.textContent = body.error || "Could not start repair session.";
-                  repairBtn.disabled = false;
-                }
-              } catch (cause) {
-                error.textContent = message(cause);
-                repairBtn.disabled = false;
-              }
-            });
-            leechBar.append(repairBtn);
-            card.prepend(leechBar);
-          }
-          // Typed recall input (optional active recall verification before reveal + AI grading)
-          let recallWrap = null, recallBox = null, gradeBtn = null, gradeBanner = null, suggestedRating = null;
-          const mountRecallControls = () => {
-            if (recallWrap) return;
-            recallWrap = el("div", "fc-typed-recall-wrap");
-            recallBox = el("textarea", "fc-input fc-typed-recall");
-            recallBox.placeholder = "Type your recall before revealing…";
-            recallBox.rows = 2;
-            const recallRow = el("div", "fc-typed-recall-actions");
-            gradeBtn = el("button", "fc-util-btn fc-grade-btn", "Check with AI");
-            gradeBtn.type = "button";
-            gradeBanner = el("div", "fc-grade-feedback");
-            gradeBanner.hidden = true;
-            gradeBtn.addEventListener("click", async () => {
-              const typed = recallBox.value.trim();
-              if (!typed) { error.textContent = "Type your recall first."; return; }
-              gradeBtn.disabled = true;
-              gradeBtn.textContent = "Checking…";
-              error.textContent = "";
-              try {
-                const graded = await ctx.call("grade-typed-recall", { ticketId: ticket.id, typedAnswer: typed });
-                if (cs.aborted) return;
-                suggestedRating = graded.suggestedRating ?? null;
-                const label = graded.verdict === "correct" ? "Correct" : graded.verdict === "partial" ? "Partially correct" : "Needs review";
-                const ratingName = suggestedRating ? ratings[suggestedRating - 1] : null;
-                gradeBanner.dataset.verdict = graded.verdict || "partial";
-                gradeBanner.textContent = `${label}${ratingName ? ` (suggested: ${ratingName})` : ""} — ${graded.feedback}`;
-                gradeBanner.hidden = false;
-                if (!revealed && revealAction) await revealAction();
-              } catch (cause) {
-                if (!cs.aborted) error.textContent = message(cause);
-              } finally {
-                if (!cs.aborted) {
-                  gradeBtn.disabled = false;
-                  gradeBtn.textContent = "Check with AI";
-                }
-              }
-            });
-            recallRow.append(gradeBtn);
-            recallWrap.append(recallBox, recallRow, gradeBanner);
-            card.insertBefore(recallWrap, answer);
-          };
-          if (typedRecallEnabled) mountRecallControls();
-          // Subtle utility strip below the card: Undo / Bury / Suspend / Typed recall / Source
-          const utilRow = el("div", "fc-review-utils");
           if (lastReviewId) {
-            const undoBtn = el("button", "fc-util-btn", "Undo (⌘Z)");
-            undoBtn.type = "button";
             undoAction = async () => {
               if (!lastReviewId || cs.aborted) return;
               const targetId = lastReviewId;
@@ -251,54 +172,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 error.textContent = message(cause);
               }
             };
-            undoBtn.addEventListener("click", () => void undoAction?.());
-            utilRow.append(undoBtn);
           }
-          const buryBtn = el("button", "fc-util-btn", "Bury today");
-          buryBtn.type = "button";
-          buryBtn.addEventListener("click", async () => {
-            buryBtn.disabled = true;
-            try {
-              await ctx.call("bury-proposition", { propositionId: ticket.propositionId });
-              try { void Promise.resolve(onRated?.()).catch(() => {}); } catch {}
-              if (!cs.aborted) await nextReview();
-            } catch (cause) { error.textContent = message(cause); buryBtn.disabled = false; }
-          });
-          utilRow.append(buryBtn);
-          const suspendBtn = el("button", "fc-util-btn", "Suspend");
-          suspendBtn.type = "button";
-          suspendBtn.addEventListener("click", async () => {
-            suspendBtn.disabled = true;
-            try {
-              await ctx.call("set-suspended", { propositionId: ticket.propositionId, suspended: true });
-              try { void Promise.resolve(onRated?.()).catch(() => {}); } catch {}
-              if (!cs.aborted) await nextReview();
-            } catch (cause) { error.textContent = message(cause); suspendBtn.disabled = false; }
-          });
-          utilRow.append(suspendBtn);
-          const typedBtn = el("button", "fc-util-btn", typedRecallEnabled ? "Typed recall: On" : "Typed recall");
-          typedBtn.type = "button";
-          typedBtn.addEventListener("click", () => {
-            typedRecallEnabled = !typedRecallEnabled;
-            typedBtn.textContent = typedRecallEnabled ? "Typed recall: On" : "Typed recall";
-            if (typedRecallEnabled && !recallWrap && !revealed) {
-              mountRecallControls();
-              recallBox?.focus();
-            } else if (!typedRecallEnabled && recallWrap) {
-              recallWrap.remove();
-              recallWrap = null;
-              recallBox = null;
-              gradeBtn = null;
-              gradeBanner = null;
-            }
-          });
-          utilRow.append(typedBtn);
-          if (ticket.birthSessionId && !String(ticket.birthSessionId).startsWith("src_")) {
-            const srcLink = el("a", "fc-util-btn", "Why? (Source)");
-            srcLink.href = `/chat/${encodeURIComponent(ticket.birthSessionId)}`;
-            utilRow.append(srcLink);
-          }
-          bottom.prepend(utilRow);
           let revealButton, retryButton, revealBusy = false, ratingBusy = false;
           const requests = new Map();
           const failed = cause => {
@@ -315,7 +189,6 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
               if (cs.aborted) return;
               revealed = true; error.textContent = "";
               title.textContent = ticket.propositionName; title.hidden = false;
-              if (recallBox) recallBox.readOnly = true;
               markdown(answer, result.answer, cs);
               focusOwned();
               revealButton.dispose(); actions.replaceChildren();
@@ -345,8 +218,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 if (!cs.aborted) await nextReview();
               };
               ratings.forEach((label, index) => {
-                const isSuggested = suggestedRating === index + 1;
-                const handle = control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, isSuggested ? `${index + 1} · AI` : String(index + 1), ratingOptions(label));
+                const handle = control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label));
                 ratingButtons.push(handle);
               });
             } catch (cause) { failed(cause); }

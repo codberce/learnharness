@@ -26,74 +26,15 @@ function dateLabels(day) {
   };
 }
 
-export function mountDashboard({ container, signal, onOptimize, onResetWeights }) {
+export function mountDashboard({ container, signal }) {
   const root = element('section', 'fc-dashboard'); root.setAttribute('aria-label', 'Spaced repetition');
-  const header = element('div', 'fc-dashboard-header');
-  const heading = element('h2', 'fc-dashboard-heading', 'Spaced repetition');
-  header.append(heading);
-  const optimizerActions = element('div', 'fc-optimizer-actions');
-  let optimizeBtn = null, resetBtn = null, optimizerStatus = null;
-  if (typeof onOptimize === 'function') {
-    optimizeBtn = element('button', 'fc-util-btn fc-optimize-btn', 'Optimize FSRS parameters');
-    optimizeBtn.type = 'button';
-    optimizeBtn.addEventListener('click', async () => {
-      optimizeBtn.disabled = true;
-      if (optimizerStatus) optimizerStatus.textContent = 'Fitting FSRS-6 parameters to review history…';
-      try {
-        const res = await onOptimize();
-        if (!disposed && !signal.aborted && optimizerStatus) {
-          optimizerStatus.textContent = res?.message || 'Optimization complete.';
-        }
-      } catch (err) {
-        if (!disposed && !signal.aborted && optimizerStatus) {
-          optimizerStatus.textContent = err instanceof Error ? err.message : String(err);
-        }
-      } finally {
-        if (!disposed && !signal.aborted) optimizeBtn.disabled = false;
-      }
-    });
-    optimizerActions.append(optimizeBtn);
-    if (typeof onResetWeights === 'function') {
-      resetBtn = element('button', 'fc-util-btn fc-reset-weights-btn', 'Reset weights');
-      resetBtn.type = 'button';
-      resetBtn.hidden = true;
-      resetBtn.addEventListener('click', async () => {
-        resetBtn.disabled = true;
-        try {
-          await onResetWeights();
-          if (!disposed && !signal.aborted && optimizerStatus) {
-            optimizerStatus.textContent = 'Restored default FSRS-6 parameters.';
-          }
-        } finally {
-          if (!disposed && !signal.aborted) resetBtn.disabled = false;
-        }
-      });
-      optimizerActions.append(resetBtn);
-    }
-    header.append(optimizerActions);
-    optimizerStatus = element('p', 'fc-muted fc-optimizer-status', '');
-    optimizerStatus.setAttribute('role', 'status');
-  }
   const loading = element('p', 'fc-muted', 'Loading statistics…'); loading.setAttribute('role', 'status');
   const stateTitle = element('h3', '', 'Current states');
   const stateBar = element('div', 'fc-state-bar'); stateBar.setAttribute('aria-hidden', 'true');
   const legend = element('ul', 'fc-state-legend');
   const stateCaption = element('p', 'fc-chart-caption', 'Active propositions with at least one cue.');
-  const kpiGrid = element('div', 'fc-kpi-grid');
-  const makeKpi = (label) => {
-    const card = element('div', 'fc-kpi');
-    const val = element('strong', 'fc-kpi-value', '—');
-    const name = element('span', 'fc-kpi-label', label);
-    card.append(val, name);
-    kpiGrid.append(card);
-    return val;
-  };
-  const kpiRetention = makeKpi('30d true retention');
-  const kpiStability = makeKpi('Avg stability');
-  const kpiLeeches = makeKpi('Leeches');
-  const kpiSuspended = makeKpi('Suspended');
   const charts = element('div', 'fc-chart-grid');
-  root.append(header, ...(optimizerStatus ? [optimizerStatus] : []), loading, kpiGrid, stateTitle, stateBar, legend, stateCaption, charts);
+  root.append(loading, stateTitle, stateBar, legend, stateCaption, charts);
   const stateNodes = states.map(([key, label]) => {
     const segment = element('span', 'fc-state-segment'); segment.dataset.state = key; stateBar.append(segment);
     const item = element('li'); item.dataset.state = key;
@@ -138,19 +79,9 @@ export function mountDashboard({ container, signal, onOptimize, onResetWeights }
     const accessible = `${chart.title}: ${descriptions.length ? descriptions.join('; ') : 'No data available.'}`;
     chart.svg.setAttribute('aria-label', accessible);
   }
-  function update(statistics, summaryArg, settingsArg) {
+  function update(statistics) {
     if (disposed || signal.aborted) return;
     loading.hidden = statistics != null;
-    const summary = summaryArg ?? statistics?.summary;
-    const hasCustomWeights = Array.isArray(settingsArg?.weights) && settingsArg.weights.length === 21;
-    if (resetBtn) resetBtn.hidden = !hasCustomWeights;
-    if (optimizerStatus && !optimizerStatus.textContent && hasCustomWeights) {
-      optimizerStatus.textContent = 'Personalized FSRS-6 parameters active.';
-    }
-    kpiRetention.textContent = summary?.trueRetention != null ? `${Math.round(summary.trueRetention * 100)}%` : '—';
-    kpiStability.textContent = summary?.averageStability != null ? `${summary.averageStability}d` : '—';
-    kpiLeeches.textContent = String(count(summary?.leechCount));
-    kpiSuspended.textContent = String(count(summary?.suspendedCount));
     const total = states.reduce((sum, [key]) => sum + count(statistics?.states?.[key]), 0);
     for (const node of stateNodes) {
       const value = count(statistics?.states?.[node.key]);
