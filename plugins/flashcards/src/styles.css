@@ -119,13 +119,26 @@
 .fc-root .fc-model-settings { display: grid; gap: 16px; margin-top: 18px; }
 .fc-root .fc-model-overrides { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; }
 .fc-root .fc-model-row, .fc-root .fc-thinking-row { display: inline-flex; }
+.fc-root .fc-mobile-decks, .fc-root .fc-mobile-gen-toggle { display: none; }
 @media (max-width: 767px) {
 	.fc-library { padding: 12px 12px 84px; }
+	.fc-root .fc-mobile-gen-toggle { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 10px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border, #8885); background: transparent; color: var(--muted-foreground, #888); font-size: 12px; cursor: pointer; }
+	.fc-root .fc-toolbar { display: none; }
+	.fc-root .fc-toolbar.fc-toolbar-open { display: flex; }
 	.fc-root .fc-deck-toolbar { flex-wrap: wrap; padding: 10px; }
 	.fc-root .fc-deck-toolbar .fc-search { flex: 1 1 180px; }
-	.fc-root .fc-selection-actions { padding: 0 10px 8px; gap: 6px 10px; }
-	.fc-root .fc-tree-viewport { -webkit-overflow-scrolling: touch; }
-	.fc-root .fc-tree-inner { min-width: 34rem; }
+	.fc-root .fc-selection-actions { padding: 0 10px 10px; gap: 8px; }
+	.fc-root .fc-selection-summary[data-empty="1"] { display: none; }
+	.fc-root .fc-tree { display: none; }
+	.fc-root .fc-mobile-decks { display: flex; flex-direction: column; border-top: 1px solid var(--border, #8884); }
+	.fc-root .fc-mobile-empty { padding: 14px 12px; margin: 0; }
+	.fc-root .fc-mobile-deck-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border-bottom: 1px solid var(--border, #8883); }
+	.fc-root .fc-mobile-deck-card:last-child { border-bottom: 0; }
+	.fc-root .fc-mobile-deck-info { min-width: 0; flex: 1; }
+	.fc-root .fc-mobile-deck-title { font-size: 14px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+	.fc-root .fc-mobile-deck-meta { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 11px; color: var(--muted-foreground, #888); }
+	.fc-root .fc-mobile-due-badge { padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--fc-amber) 18%, transparent); color: var(--fc-amber); font-weight: 600; }
+	.fc-root .fc-mobile-deck-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 	.fc-root .fc-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 	.fc-root .fc-chart { padding: 12px; }
 	.fc-root.fc-review-surface { padding: 16px 12px 88px; }

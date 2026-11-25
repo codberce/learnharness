@@ -271,7 +271,7 @@ export function activate(ctx) {
     deckPanel.setAttribute('aria-label', 'Decks');
     const searchLabel = el('label', 'fc-search'), search = el('input', 'fc-input');
     search.type = 'search'; search.placeholder = 'Search decks, propositions, and cues'; search.setAttribute('aria-label', 'Search flashcards'); searchLabel.append(search);
-    const batchArea = el('div'), selectionActions = el('div', 'fc-actions fc-selection-actions'), selectionCount = el('span', 'fc-muted'), treeSlot = el('div', 'fc-tree');
+    const batchArea = el('div'), selectionActions = el('div', 'fc-actions fc-selection-actions'), selectionCount = el('span', 'fc-muted'), mobileDecks = el('div', 'fc-mobile-decks'), treeSlot = el('div', 'fc-tree');
     const scopeActions = el('div', 'fc-actions fc-scope-actions'), selectionSummary = el('div', 'fc-selection-summary');
     selectionSummary.append(selectionCount); selectionActions.append(scopeActions, selectionSummary);
     let selection = { cueIds: [], propositionIds: [], count: 0 }, tree, hasPracticeCards = false;
@@ -284,6 +284,7 @@ export function activate(ctx) {
     const updateSelection = () => {
       const selected = selection.count > 0;
       selectionCount.textContent = `${selection.count} selected`;
+      selectionSummary.dataset.empty = selected ? '0' : '1';
       reviewAction.update({ label: selected ? 'Review selected' : 'Review all', disabled: selected && !selection.cueIds.length });
       practiceAction.update({ label: selected ? 'Practice selected' : 'Practice all', disabled: selected ? !selection.cueIds.length : !hasPracticeCards });
       const blocked = !!activeBatch(snapshot?.batch);
@@ -294,9 +295,54 @@ export function activate(ctx) {
     updateSelection();
     deckToolbar.append(searchLabel);
     button(deckToolbar, 'Create deck', () => editDeck(null, signal), signal);
-    deckPanel.append(deckToolbar, selectionActions, treeSlot);
+    deckPanel.append(deckToolbar, selectionActions, mobileDecks, treeSlot);
+    const genToggle = el('button', 'fc-mobile-gen-toggle', '+ Generate cards');
+    genToggle.type = 'button';
+    genToggle.setAttribute('aria-expanded', 'false');
+    genToggle.addEventListener('click', () => {
+      const expanded = toolbar.classList.toggle('fc-toolbar-open');
+      genToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      genToggle.textContent = expanded ? 'Hide generator' : '+ Generate cards';
+    }, { signal });
     const dashboardSlot = el('div', 'fc-dashboard-slot');
-    root.append(toolbar, fileStatus, error, batchArea, deckPanel, dashboardSlot); container.append(root);
+    root.append(genToggle, toolbar, fileStatus, error, batchArea, deckPanel, dashboardSlot); container.append(root);
+    let mobileCardsScope = lifetime(signal);
+    function renderMobileDecks(state, queryText) {
+      mobileCardsScope.abort();
+      mobileCardsScope = lifetime(signal);
+      mobileDecks.replaceChildren();
+      if (!state) return;
+      const q = (queryText || '').toLocaleLowerCase().trim();
+      const liveById = new Map(state.propositions.filter(p => !p.archived).map(p => [p.id, p]));
+      const decks = state.decks.filter(d => {
+        if (!q) return true;
+        if (d.name.toLocaleLowerCase().includes(q)) return true;
+        return d.propositionIds.some(id => {
+          const p = liveById.get(id);
+          return p && [p.name, p.statement].some(t => String(t || '').toLocaleLowerCase().includes(q));
+        });
+      });
+      if (!decks.length) {
+        mobileDecks.append(el('p', 'fc-muted fc-mobile-empty', q ? 'No matching decks.' : 'No decks yet. Tap + Generate cards or Create deck to start.'));
+        return;
+      }
+      for (const deck of decks) {
+        const total = deck.propositionIds.filter(id => liveById.has(id)).length;
+        const dueCount = Number(deck.due || 0);
+        const card = el('div', 'fc-mobile-deck-card');
+        const info = el('div', 'fc-mobile-deck-info');
+        info.append(el('div', 'fc-mobile-deck-title', deck.name));
+        const meta = el('div', 'fc-mobile-deck-meta');
+        meta.append(el('span', '', `${total} ${total === 1 ? 'card' : 'cards'}`));
+        if (dueCount > 0) meta.append(el('span', 'fc-mobile-due-badge', `${dueCount} due`));
+        info.append(meta);
+        const cardActions = el('div', 'fc-mobile-deck-actions');
+        button(cardActions, 'Review', () => review.open({ deckIds: [deck.id] }), mobileCardsScope.signal, { size: 'sm', variant: dueCount > 0 ? 'default' : 'outline' });
+        button(cardActions, 'Deck settings', () => editDeck(deck, mobileCardsScope.signal), mobileCardsScope.signal, { size: 'sm', variant: 'ghost', label: '···', title: 'Deck settings' });
+        card.append(info, cardActions);
+        mobileDecks.append(card);
+      }
+    }
     const dashboard = mountDashboard({
       container: dashboardSlot,
       signal,
@@ -371,16 +417,16 @@ export function activate(ctx) {
       if (!activeBatch(batch) && (batch.kind === 'file' ? batch.failedChunkIds?.length : batch.failedTargetIds?.length)) button(controls, 'Retry failed…', () => batch.kind === 'file' ? retryFileGeneration(batch.id) : confirmGeneration(batch.failedTargetIds, signal, showError), bs);
       if (batch.error) button(controls, 'Retry saving', guarded(() => mutate('resume-results', {}, signal)), bs);
     }
-    search.addEventListener('input', () => { if (snapshot) tree.update(snapshot, search.value); }, { signal });
+    search.addEventListener('input', () => { if (snapshot) { tree.update(snapshot, search.value); renderMobileDecks(snapshot, search.value); } }, { signal });
     observe((state, loadError) => {
       if (signal.aborted) return; if (loadError) { showError(loadError); return; }
       if (state.cleanupError) { cleanupMessage = state.cleanupError; showError(cleanupMessage); }
       else if (cleanupMessage && error.textContent === cleanupMessage) { error.textContent = ''; cleanupMessage = null; }
-      updateGenerationButtons(); renderBatch(state.batch); tree.update(state, search.value);
+      updateGenerationButtons(); renderBatch(state.batch); tree.update(state, search.value); renderMobileDecks(state, search.value);
       hasPracticeCards = state.propositions.some(p => !p.archived && p.cues.some(c => !c.deleted)); updateSelection();
       dashboard.update(state.statistics, state.summary, state.settings);
     }, signal);
-    return () => { view.abort(); review.dispose(); tree.dispose(); dashboard.dispose(); root.remove(); };
+    return () => { view.abort(); mobileCardsScope.abort(); review.dispose(); tree.dispose(); dashboard.dispose(); root.remove(); };
   }
 
   function mountSettings(container, hostSignal) {

@@ -886,7 +886,7 @@ export function GraphChromeRow({
 	return (
 		<>
 			{!isEmpty && (
-				<div className="graph-chrome-fade-in w-24 min-w-0 flex-1 sm:w-44 sm:flex-none md:w-56 shrink rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
+				<div className="graph-chrome-fade-in w-44 min-w-0 flex-1 sm:w-44 sm:flex-none md:w-56 shrink rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
 					<Hint
 						// ⌘F focuses node search (surface-scoped registry action).
 						label="Search nodes"
@@ -927,16 +927,12 @@ export function GraphChromeRow({
 						</button>
 					</Hint>
 				</div>
-			{/* Import notes — its own container (36px, header band); ALWAYS
-			    rendered (the empty-graph ruling above — the entry point). */}
-			<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
+			{/* Import notes — hidden on narrow mobile to keep top bar calm. */}
+			<div className="hidden shrink-0 sm:block">
+				<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
+			</div>
 			{!isEmpty && (
-				// Rendering settings — own component; the gear toggles it. The
-				// gear sits at the far right (owner, round 3) so its panel drops
-				// at the very right edge, over less of the graph. The fade wrapper
-				// is a plain shrink-0 flex child — the panel itself positions
-				// within GraphSettingsControl's own relative root, unaffected.
-				<div className="graph-chrome-fade-in shrink-0">
+				<div className="graph-chrome-fade-in hidden shrink-0 sm:block">
 					<GraphSettingsControl settings={settings} changeSettings={changeSettings} />
 				</div>
 			)}

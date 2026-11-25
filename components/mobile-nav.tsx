@@ -5,14 +5,16 @@ import { usePathname } from "next/navigation";
 import { LayersIcon, MessageSquarePlusIcon, WaypointsIcon } from "lucide-react";
 
 /**
- * Quiet mobile-only bottom navigation bar (md:hidden) with just the three
- * core destinations: Graph, Flashcards, and New Session.
+ * Quiet mobile-only bottom navigation bar (md:hidden) shown only on top-level
+ * surfaces (Graph & Flashcards). Hidden inside chat views so the composer sits
+ * flush at the bottom of the screen like a native mobile chat app.
  */
 export function MobileNav() {
 	const pathname = usePathname();
+	if (pathname.startsWith("/chat")) return null;
+
 	const isGraph = pathname === "/";
 	const isFlashcards = pathname.startsWith("/plugins/flashcards");
-	const isChat = pathname.startsWith("/chat");
 
 	const itemClass = (active: boolean) =>
 		`flex min-h-11 min-w-[5rem] flex-col items-center justify-center gap-0.5 rounded-lg px-3 py-1 text-[10px] font-medium select-none transition-colors ${
@@ -45,8 +47,7 @@ export function MobileNav() {
 			</Link>
 			<Link
 				href="/chat/new"
-				aria-current={isChat ? "page" : undefined}
-				className={itemClass(isChat)}
+				className={itemClass(false)}
 			>
 				<MessageSquarePlusIcon className="size-4" />
 				<span>New</span>

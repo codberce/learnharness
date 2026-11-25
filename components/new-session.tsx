@@ -188,7 +188,7 @@ export function DraftShell({
 							</ConversationContent>
 						</Conversation>
 						<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
-						<div className="bg-background pb-[4.5rem] md:pb-4">
+						<div className="bg-background pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pb-4">
 							<div className={DOCK}>
 								<ComposerActions
 									picker={(picks.length > 0 || mode === "practice") && (

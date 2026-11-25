@@ -123,7 +123,7 @@ export function DerivationBuilderCard({
 					<div className="flex flex-col gap-1.5">
 						{assembled.length === 0 ? (
 							<div className="py-3 text-center text-[11px] text-muted-foreground">
-								Click steps on the left to assemble your derivation in logical order.
+								Select steps to assemble your derivation in logical order.
 							</div>
 						) : (
 							assembled.map((id, index) => {
