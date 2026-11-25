@@ -57,5 +57,5 @@ if(scope.square(3)!==9){console.error('Expected 9');process.exitCode=1;}else con
   assert.deepEqual(await readdir(path.join(dataDirectory, "test-runs", context.problemId)), []);
   await assert.rejects(Promise.resolve().then(() => processSubmission(context)), { name: "AbortError" });
   cleanup();
-  assert.equal(disposed, 4);
+  assert.equal(disposed, 5);
 });

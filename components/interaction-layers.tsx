@@ -359,7 +359,17 @@ export function createInteractionLayers() {
 			// a foreground must not expose the background to the same key.
 			snapshotEscape(event);
 			capturePluginQuestionKey(event);
-			if (event.key === "Tab") event.preventDefault();
+			if (event.key === "Tab") {
+				let nativeTab = false;
+				try {
+					if (typeof document !== "undefined" && document.documentElement?.dataset?.nativeTab === "1") {
+						nativeTab = true;
+					} else if (typeof window !== "undefined" && /^https?:/.test(window.location?.protocol ?? "")) {
+						nativeTab = window.localStorage.getItem("lh:native-tab") === "1";
+					}
+				} catch {}
+				if (!nativeTab) event.preventDefault();
+			}
 		},
 		getEventOwner(event: KeyEvent): InteractionLayer | null { return snapshotEscape(event).owner; },
 		isEscapeOwned(event: KeyEvent): boolean {

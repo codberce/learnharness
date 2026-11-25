@@ -44,7 +44,7 @@ import {
 	type UserSettings,
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
-import { SettingsSection } from "./controls.tsx";
+import { SettingsGroup, SettingsRow, SettingsSection, Toggle } from "./controls.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
 import type { ModelsSettings } from "@/src/core";
@@ -495,6 +495,54 @@ export function SettingsDialogBody({
 											void write("general", { ...record.general, autoUpdate: on })
 										}
 									/>
+									<SettingsGroup label="Interaction & Voice" testid="group-general-interaction">
+										<SettingsRow
+											label="Native Tab focus navigation"
+											hint="Keep standard browser Tab order instead of field-cycling (recommended for screen readers and keyboard-only navigation)"
+											testid="general-row-native-tab"
+										>
+											<Toggle
+												label="Native Tab focus navigation"
+												checked={record.general?.nativeTabNavigation === true}
+												onChange={(on) => {
+													try {
+														document.documentElement.dataset.nativeTab = on ? "1" : "0";
+														if (/^https?:/.test(window.location?.protocol ?? "")) window.localStorage.setItem("lh:native-tab", on ? "1" : "0");
+													} catch {}
+													void write("general", { ...record.general, nativeTabNavigation: on });
+												}}
+											/>
+										</SettingsRow>
+										<SettingsRow
+											label="Enter submits in thinking fields"
+											hint="Submit directly on Enter inside quiz and practice scratchpads (use Shift+Enter for a newline)"
+											testid="general-row-enter-thinking"
+										>
+											<Toggle
+												label="Enter submits in thinking fields"
+												checked={record.general?.enterSubmitsThinking === true}
+												onChange={(on) => {
+													try { localStorage.setItem("lh:enter-submits-thinking", on ? "1" : "0"); } catch {}
+													void write("general", { ...record.general, enterSubmitsThinking: on });
+												}}
+											/>
+										</SettingsRow>
+										<SettingsRow
+											label="Read aloud (TTS)"
+											hint="Show a Listen button on settled tutor messages using browser speech synthesis"
+											testid="general-row-tts"
+										>
+											<Toggle
+												label="Read aloud (TTS)"
+												checked={record.general?.ttsEnabled ?? true}
+												onChange={(on) => {
+													try { localStorage.setItem("lh:tts-enabled", on ? "1" : "0"); } catch {}
+													window.dispatchEvent(new CustomEvent("lh:tts-pref-changed", { detail: on }));
+													void write("general", { ...record.general, ttsEnabled: on });
+												}}
+											/>
+										</SettingsRow>
+									</SettingsGroup>
 								</SettingsSection>
 							)}
 							{active === "keys" && (

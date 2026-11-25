@@ -59,39 +59,40 @@ export function readPromptOverride(segmentPath: string): string | null {
 	}
 }
 
-/** List the SOURCE segments for one agent, in composition order — the
- *  shared base, then the agent's own fragments sorted by filename, then
- *  the shared/ fragments (the 2026-09-27 reorder: the agent's job and
- *  method lead; the shared tool/file/format mechanics are an appendix).
- *  The exact order composeInstructions composes them in. */
+/** List the SOURCE segments for one agent, in composition order.
+ *  For prober and teacher, the shared base + shared/ fragments lead FIRST so
+ *  Prober → Teacher transitions preserve a byte-identical cached prompt prefix,
+ *  followed by the agent's own role fragments. Practice keeps its own base
+ *  directory + curated shared appendix. */
 export function listSourceSegments(agent: PromptAgent): Array<{ path: string; shared: boolean; file: string }> {
-	// PRACTICE (owner, 2026-10-04): its own directory plus a CURATED
-	// shared appendix — the teaching base and the question/confidence/
-	// file mechanics stay out (the doctrine contradicts them; 00-base.md
-	// plays the base role), but the FORMATTING guide composes for every
-	// agent (owner, 2026-10-04 late): LaTeX delimiters and markdown apply
-	// in all settings — practice shares the $...$/$$...$$ authoring contract.
 	const segments: Array<{ path: string; shared: boolean; file: string }> = agent === "practice" ? [] : [
 		{ path: "system-prompt.md", shared: true, file: PATHS.teacherPrompt },
 	];
-	const dir = path.join(PROMPTS_DIR, agent);
-	if (fs.existsSync(dir)) {
-		const fragments = fs.readdirSync(dir).filter((f) => FRAGMENT_RE.test(f)).sort();
-		for (const f of fragments) {
-			segments.push({ path: `${agent}/${f}`, shared: false, file: path.join(dir, f) });
-		}
-	}
 	const sharedDir = path.join(PROMPTS_DIR, "shared");
+	const sharedSegments: Array<{ path: string; shared: boolean; file: string }> = [];
 	if (fs.existsSync(sharedDir)) {
-		// The practice allowlist (owner, 2026-10-04 late): formatting only.
 		const allow = agent === "practice" ? PRACTICE_SHARED_FRAGMENTS : null;
 		const sharedFragments = fs
 			.readdirSync(sharedDir)
 			.filter((f) => FRAGMENT_RE.test(f) && (allow === null || allow.includes(f)))
 			.sort();
 		for (const f of sharedFragments) {
-			segments.push({ path: `shared/${f}`, shared: true, file: path.join(sharedDir, f) });
+			sharedSegments.push({ path: `shared/${f}`, shared: true, file: path.join(sharedDir, f) });
 		}
+	}
+	const dir = path.join(PROMPTS_DIR, agent);
+	const ownSegments: Array<{ path: string; shared: boolean; file: string }> = [];
+	if (fs.existsSync(dir)) {
+		const fragments = fs.readdirSync(dir).filter((f) => FRAGMENT_RE.test(f)).sort();
+		for (const f of fragments) {
+			ownSegments.push({ path: `${agent}/${f}`, shared: false, file: path.join(dir, f) });
+		}
+	}
+	if (agent === "practice") {
+		segments.push(...ownSegments, ...sharedSegments);
+	} else {
+		// Cache-preserving prefix order: shared immutable prefix first, role delta last.
+		segments.push(...sharedSegments, ...ownSegments);
 	}
 	return segments;
 }

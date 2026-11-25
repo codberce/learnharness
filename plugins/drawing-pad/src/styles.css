@@ -30,3 +30,50 @@
 .drawing-pad-reference-mark[data-multiple="true"] { border-radius: 2px; }
 .drawing-pad-reference-description { font-size: 11px; color: var(--muted-foreground); }
 .drawing-pad-reference-extra { border-style: dashed; color: var(--muted-foreground); }
+.drawing-pad-assist {
+  position: absolute; right: 12px; bottom: 12px; z-index: 2;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px;
+  max-width: calc(100% - 24px); pointer-events: none;
+}
+.drawing-pad-assist[hidden] { display: none; }
+.drawing-pad-assist-btn {
+  pointer-events: auto; cursor: pointer;
+  border: 1px solid var(--border, #444); border-radius: 8px;
+  background: var(--card, var(--background)); color: var(--foreground);
+  padding: 5px 10px; font-size: 12px; font-weight: 500;
+}
+.drawing-pad-assist-btn--primary {
+  background: var(--primary, #3b82f6); color: var(--primary-foreground, #fff); border-color: transparent;
+}
+.drawing-pad-assist-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.drawing-pad-ocr-pill {
+  pointer-events: auto; display: flex; align-items: center; gap: 8px; max-width: 28rem;
+  padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border, #444);
+  background: var(--card, var(--background)); color: var(--foreground);
+  font-family: var(--font-mono, monospace); font-size: 11px; overflow-wrap: anywhere;
+}
+.drawing-pad-ocr-pill[hidden] { display: none; }
+.drawing-pad-assist-copy {
+  cursor: pointer; border: 1px solid var(--border, #444); border-radius: 4px;
+  background: transparent; color: inherit; padding: 2px 6px; font-size: 10px;
+}
+.lh-sketch-editor { display: flex; flex-direction: column; gap: 8px; }
+.lh-sketch-hint { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.lh-sketch-bar { display: flex; flex-wrap: wrap; gap: 6px; }
+.lh-sketch-btn {
+  cursor: pointer; border: 1px solid var(--border, #444); border-radius: 6px;
+  background: transparent; color: var(--foreground); padding: 3px 9px; font-size: 12px;
+}
+.lh-sketch-btn[data-active="true"] { background: var(--secondary, #333); font-weight: 600; }
+.lh-sketch-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.lh-sketch-canvas {
+  width: 100%; max-width: 640px; height: auto; aspect-ratio: 640 / 300;
+  border: 1px solid var(--border, #444); border-radius: 8px; touch-action: none; cursor: crosshair;
+}
+.lh-sketch-notes {
+  width: 100%; border: 1px solid var(--border, #444); border-radius: 6px;
+  background: var(--background); color: var(--foreground); padding: 6px 8px; font-size: 12px;
+}
+.lh-sketch-ocr { font-family: var(--font-mono, monospace); font-size: 11px; color: var(--muted-foreground); }
+.lh-sketch-ocr[hidden] { display: none; }
+.lh-sketch-img { max-width: 100%; border: 1px solid var(--border, #444); border-radius: 8px; }

@@ -130,19 +130,21 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRu
   let inspectPanel: HTMLPreElement | null = null;
   let outputPanel: HTMLDivElement | null = null;
   if (tests && onDryRun) {
+    const isSandboxed = tests.program === "js-sandbox";
+    let nativeApproved = isSandboxed;
     runnerBar = doc.createElement("div");
     runnerBar.className = "lh-coding-runner-bar";
     const runBtn = doc.createElement("button");
     runBtn.type = "button";
     runBtn.className = "lh-coding-runner-btn lh-coding-runner-btn--primary";
-    runBtn.textContent = "Run tests";
+    runBtn.textContent = isSandboxed ? "Run tests (sandboxed)" : "Run tests";
     const inspectBtn = doc.createElement("button");
     inspectBtn.type = "button";
     inspectBtn.className = "lh-coding-runner-btn";
     inspectBtn.textContent = "Inspect test command";
     const cmdBadge = doc.createElement("span");
     cmdBadge.className = "lh-coding-runner-cmd";
-    cmdBadge.textContent = `${tests.program} ${tests.args.join(" ")}`.trim();
+    cmdBadge.textContent = isSandboxed ? "Sandboxed JS VM (isolated)" : `${tests.program} ${tests.args.join(" ")}`.trim();
     runnerBar.append(runBtn, inspectBtn, cmdBadge);
 
     inspectPanel = doc.createElement("pre");
@@ -154,12 +156,7 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRu
     outputPanel.className = "lh-coding-runner-output";
     outputPanel.hidden = true;
 
-    inspectBtn.addEventListener("click", () => {
-      if (!inspectPanel) return;
-      inspectPanel.hidden = !inspectPanel.hidden;
-      inspectBtn.textContent = inspectPanel.hidden ? "Inspect test command" : "Hide test command";
-    });
-    runBtn.addEventListener("click", async () => {
+    const executeDryRun = async () => {
       if (disposed || !active || !outputPanel) return;
       runBtn.disabled = true;
       runBtn.textContent = "Running…";
@@ -167,7 +164,7 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRu
       outputPanel.innerHTML = "";
       const runningNote = doc.createElement("div");
       runningNote.className = "lh-coding-runner-meta";
-      runningNote.textContent = `Running ${tests.program}…`;
+      runningNote.textContent = isSandboxed ? "Running in isolated JS sandbox…" : `Running ${tests.program}…`;
       outputPanel.append(runningNote);
       try {
         const res = await onDryRun(editor.view.state.doc.toString(), tests);
@@ -205,9 +202,53 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRu
       } finally {
         if (!disposed) {
           runBtn.disabled = !active;
-          runBtn.textContent = "Run tests";
+          runBtn.textContent = isSandboxed ? "Run tests (sandboxed)" : "Run tests";
         }
       }
+    };
+
+    inspectBtn.addEventListener("click", () => {
+      if (!inspectPanel) return;
+      inspectPanel.hidden = !inspectPanel.hidden;
+      inspectBtn.textContent = inspectPanel.hidden ? "Inspect test command" : "Hide test command";
+    });
+    runBtn.addEventListener("click", () => {
+      if (disposed || !active || !outputPanel) return;
+      // Native host commands require an explicit per-problem approval gate before execution.
+      if (!nativeApproved) {
+        outputPanel.hidden = false;
+        outputPanel.innerHTML = "";
+        const gate = doc.createElement("div");
+        gate.className = "lh-coding-approval-gate";
+        const msg = doc.createElement("div");
+        msg.className = "lh-coding-runner-meta";
+        msg.textContent = `This test runs a native command on your machine: ${tests.program} ${tests.args.join(" ")}`.trim();
+        const actions = doc.createElement("div");
+        actions.className = "lh-coding-approval-actions";
+        const approveBtn = doc.createElement("button");
+        approveBtn.type = "button";
+        approveBtn.className = "lh-coding-runner-btn lh-coding-runner-btn--primary";
+        approveBtn.textContent = "Approve & run";
+        const viewBtn = doc.createElement("button");
+        viewBtn.type = "button";
+        viewBtn.className = "lh-coding-runner-btn";
+        viewBtn.textContent = "Inspect script";
+        viewBtn.addEventListener("click", () => {
+          if (inspectPanel) {
+            inspectPanel.hidden = false;
+            inspectBtn.textContent = "Hide test command";
+          }
+        });
+        approveBtn.addEventListener("click", () => {
+          nativeApproved = true;
+          void executeDryRun();
+        });
+        actions.append(approveBtn, viewBtn);
+        gate.append(msg, actions);
+        outputPanel.append(gate);
+        return;
+      }
+      void executeDryRun();
     });
     container.append(runnerBar, inspectPanel, outputPanel);
   }

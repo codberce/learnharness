@@ -4,6 +4,12 @@ import { randomUUID } from "node:crypto";
 import type { PluginBackendContext } from "learnharness-plugin-api";
 import { DEFAULT_SETTINGS, parseColorChange, parseImageScaleChange, parseSettings, type Settings } from "./settings.ts";
 import { acceptedPoseKeys } from "./poses.ts";
+import {
+  sketchInstructions,
+  sketchPracticeInstructions,
+  sketchProblemDefinition,
+  sketchQuestionDefinition,
+} from "./sketch-contract.ts";
 
 /** The backend stores preferences only. Editable drawings never leave window memory. */
 export function activate(ctx: PluginBackendContext): () => void {
@@ -45,9 +51,74 @@ export function activate(ctx: PluginBackendContext): () => void {
   };
   const set = ctx.handle("set-ink-color", input => { assertActive(); return persist(parseColorChange(input)); });
   const scale = ctx.handle("set-image-scale", input => { assertActive(); return persist({ imageScale: parseImageScaleChange(input) }); });
+  const ocrLatex = ctx.handle("ocr-latex", async input => {
+    assertActive();
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Expected an image payload for OCR.");
+    const rec = input as { imageBase64?: unknown; mimeType?: unknown };
+    if (typeof rec.imageBase64 !== "string" || !rec.imageBase64.trim()) throw new Error("imageBase64 is required.");
+    const mimeType = rec.mimeType === "image/jpeg" || rec.mimeType === "image/webp" ? rec.mimeType : "image/png";
+    if (typeof ctx.inference?.catalog !== "function" || typeof ctx.inference?.complete !== "function") {
+      throw new Error("Vision OCR requires host model inference support.");
+    }
+    const catalog = await ctx.inference.catalog();
+    assertActive();
+    const preferred = catalog.slots?.cheap?.model ?? catalog.slots?.strong?.model ?? catalog.models?.[0];
+    if (!preferred) throw new Error("Configure a vision-capable model in Settings to transcribe handwriting to LaTeX.");
+    const msg = await ctx.inference.complete({
+      model: { provider: preferred.provider, id: preferred.id },
+      purpose: "user",
+      context: {
+        systemPrompt: "Transcribe handwritten mathematical notation, formulas, and short text from the image into clean LaTeX. Respond with JSON only: {\"latex\":\"...\",\"plainText\":\"...\"}.",
+        messages: [{
+          role: "user",
+          content: [
+            { type: "text", text: "Transcribe the handwritten work in this drawing into clean LaTeX and plain text JSON." },
+            { type: "image", data: rec.imageBase64, mimeType },
+          ],
+          timestamp: Date.now(),
+        }],
+      },
+      options: { temperature: 0, maxTokens: 512, timeoutMs: 25000 },
+      signal: ctx.signal,
+    });
+    const raw = Array.isArray(msg?.content)
+      ? msg.content.filter((b): b is { type: "text"; text: string } => Boolean(b && b.type === "text" && typeof b.text === "string")).map(b => b.text).join("\n").trim()
+      : "";
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (match) {
+      try {
+        const parsed = JSON.parse(match[0]) as { latex?: unknown; plainText?: unknown };
+        return {
+          ok: true,
+          latex: typeof parsed.latex === "string" ? parsed.latex.trim() : "",
+          plainText: typeof parsed.plainText === "string" ? parsed.plainText.trim() : "",
+        };
+      } catch {
+        // Fall through to raw text
+      }
+    }
+    return { ok: true, latex: cleaned, plainText: cleaned };
+  });
+  const unregisterSketchQuestion = typeof ctx.registerQuestionType === "function"
+    ? ctx.registerQuestionType(sketchQuestionDefinition)
+    : () => {};
+  const unregisterSketchProblem = typeof ctx.registerProblemType === "function"
+    ? ctx.registerProblemType(sketchProblemDefinition)
+    : () => {};
+  const unregisterSketchInstructions = typeof ctx.registerInstructions === "function"
+    ? ctx.registerInstructions({ agents: ["teacher", "prober"], text: sketchInstructions })
+    : () => {};
+  const unregisterSketchPracticeInstructions = typeof ctx.registerInstructions === "function"
+    ? ctx.registerInstructions({ agents: ["practice"], text: sketchPracticeInstructions })
+    : () => {};
   return () => {
     if (disposed) return;
     disposed = true;
-    get(); set(); scale(); poses();
+    unregisterSketchPracticeInstructions();
+    unregisterSketchInstructions();
+    unregisterSketchProblem();
+    unregisterSketchQuestion();
+    get(); set(); scale(); poses(); ocrLatex();
   };
 }

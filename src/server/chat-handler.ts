@@ -54,7 +54,8 @@ import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
-import { extractPracticeEvidence } from "../core/epistemic-state.ts";
+import { extractPracticeEvidence, formatRetrievalWarmupPrompt, selectRetrievalWarmupCandidates } from "../core/epistemic-state.ts";
+import { getGraph } from "../core/graph.ts";
 import { creditFlashcardsFromPractice, getEpistemicSnapshot } from "./epistemic-state.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
@@ -758,14 +759,37 @@ export async function handleChatInput(
 			practiceAttempts: st.practiceStats.attempts,
 		};
 	};
+	// Session-opening 60-second retrieval warmup on decaying/fragile prerequisites (v0.8):
+	let warmupContext: string | undefined;
+	if (record.kind !== "practice" && record.kind !== "teachback" && graphToolsEnabled(effective)) {
+		const userMsgs = record.messages.filter((m) => m.role === "user");
+		if (userMsgs.length === 1) {
+			const first = userMsgs[0]!;
+			const topicText = typeof first.content === "string"
+				? first.content
+				: Array.isArray(first.content)
+					? first.content.filter((b) => b.type === "text").map((b) => b.text).join(" ")
+					: "";
+			if (topicText.trim()) {
+				try {
+					cachedEpistemic ??= getEpistemicSnapshot().epistemic;
+					const candidates = selectRetrievalWarmupCandidates(topicText, cachedEpistemic, getGraph(stores.graphStore).nodes, 3);
+					warmupContext = formatRetrievalWarmupPrompt(candidates);
+				} catch {
+					// Best-effort warmup injection; never block a turn.
+				}
+			}
+		}
+	}
+	const turnOpts = warmupContext ? { ...agentOpts, warmupContext } : agentOpts;
 	const constructed: TeachingAgent = buildAgent
-		? buildAgent({ ...agentOpts, teaching })
+		? buildAgent({ ...turnOpts, teaching })
 		: record.kind === "teachback"
 			? createTeachBackAgent(
 					{
 						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore, epistemicOf } } : {}),
 					},
-					agentOpts,
+					turnOpts,
 				)
 			: record.kind === "practice"
 			? createPracticeAgent(
@@ -781,7 +805,7 @@ export async function handleChatInput(
 						},
 						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore, epistemicOf } } : {}),
 					},
-					agentOpts,
+					turnOpts,
 				)
 			: teaching
 			? createTeacherAgent(
@@ -793,7 +817,7 @@ export async function handleChatInput(
 						searchAvailable,
 						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore, epistemicOf } : {}),
 					},
-					agentOpts,
+					turnOpts,
 				)
 			: createProberAgent(
 					{
@@ -805,7 +829,7 @@ export async function handleChatInput(
 						searchAvailable,
 						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore, epistemicOf } : {}),
 					},
-					agentOpts,
+					turnOpts,
 				);
 
 	// A test-injected agent gets no usage collector (tests assert the

@@ -1,11 +1,14 @@
-import { chainsForSelection, formatChainLine, newGraphContextMessage, type GraphContextPick } from "@/src/core";
-import { createChat, creditFlashcardsFromPractice, getGraph, mintFlashcardCue, readSettingsRecord, stores } from "@/src/server";
+import { chainsForSelection, emit, formatChainLine, newGraphContextMessage, type GraphContextPick } from "@/src/core";
+import { createChat, creditFlashcardsFromPractice, extraction, getGraph, mintFlashcardCue, readSettingsRecord, sourceDirectory, stores } from "@/src/server";
+import { MAX_IMPORT_BYTES } from "@/lib/notes-import-limits.ts";
 
 /** Closed-loop bridge between Flashcards, Practice, and Teaching:
- *  - action: "mint-cue"       -> mint a new Flashcard cue from a Practice cue miss
- *  - action: "practice-credit"-> record implicit FSRS credit after clean Practice solve
- *  - action: "repair-session" -> launch a surgical Teaching or Practice repair session
- *                                pre-seeded with a leech proposition + its premises/conclusions
+ *  - action: "mint-cue"             -> mint a new Flashcard cue from a Practice cue miss
+ *  - action: "practice-credit"      -> record implicit FSRS credit after clean Practice solve
+ *  - action: "repair-session"       -> launch a surgical Teaching or Practice repair session
+ *                                      pre-seeded with a leech proposition + its premises/conclusions
+ *  - action: "import-file-to-graph" -> feed a Flashcards uploaded Markdown/PDF file into the
+ *                                      core Knowledge Graph extraction pipeline
  */
 export async function POST(req: Request) {
 	const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -66,6 +69,32 @@ export async function POST(req: Request) {
 		);
 		stores.chatStore.saveMessages(chat.id, [newGraphContextMessage(picks, chainLines)]);
 		return Response.json({ id: chat.id, title: chat.title, mode, targetId: target.id, count: picks.length });
+	}
+
+	if (action === "import-file-to-graph") {
+		const rawName = typeof body.name === "string" ? body.name.trim() : "";
+		const markdown = typeof body.markdown === "string" ? body.markdown : "";
+		if (!rawName || !markdown.trim()) {
+			return Response.json({ error: "Both file name and markdown text are required." }, { status: 400 });
+		}
+		if (Buffer.byteLength(markdown, "utf8") > MAX_IMPORT_BYTES) {
+			return Response.json({ error: "File exceeds maximum import size." }, { status: 413 });
+		}
+		// Normalize to a safe relative file path under flashcards/
+		const safeBase = rawName.replace(/[\\/:*?"<>|\0]+/g, "_").replace(/^\.+/, "") || "notes.md";
+		const filePath = safeBase.endsWith(".md") ? safeBase : `${safeBase}.md`;
+		try {
+			sourceDirectory.registerImport(filePath);
+			const stats = await extraction.importNotes({ filePath, text: markdown });
+			return Response.json({ ok: true, filePath, stats });
+		} catch (err) {
+			return Response.json(
+				{ ok: false, filePath, error: err instanceof Error ? err.message : String(err) },
+				{ status: 500 },
+			);
+		} finally {
+			emit("sources-changed", {});
+		}
 	}
 
 	return Response.json({ error: `Unknown bridge action: ${action}` }, { status: 400 });

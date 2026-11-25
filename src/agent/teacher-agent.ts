@@ -152,6 +152,8 @@ export interface AgentBuildOptions {
 	promptSwitches?: Record<string, boolean>;
 	/** Teaching cadence mode (v0.8): rigorous (default) vs flow (smoother pacing). */
 	cadence?: "rigorous" | "flow";
+	/** Optional 60-second retrieval warmup prompt appended after the shared cached prefix. */
+	warmupContext?: string;
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -227,7 +229,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const cadencePrompt = kind === "teacher" && opts.cadence === "flow"
 		? `${composedPrompt}\n\n---\n\n${FLOW_CADENCE_ADDENDUM}`
 		: composedPrompt;
-	const builtinPrompt = narrationGuard ? `${cadencePrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : cadencePrompt;
+	const warmupPrompt = opts.warmupContext
+		? `${cadencePrompt}\n\n---\n\n${opts.warmupContext}`
+		: cadencePrompt;
+	const builtinPrompt = narrationGuard ? `${warmupPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : warmupPrompt;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const builtinTools = [

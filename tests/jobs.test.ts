@@ -1529,12 +1529,12 @@ describe("prompt composition", () => {
 			assert.ok(instructions.includes("find it yourself with `find`"), `${kind} knows to locate files itself`);
 			assert.ok(instructions.includes("home directory"), `${kind} knows the home-anchored path rule`);
 		}
-		// the agent's OWN fragments compose before the shared appendix
-		// (the reorder's order rule, 2026-09-27: job and method lead)
+		// v0.8 cache-preserving prefix order: shared/ fragments compose BEFORE
+		// role-specific fragments so Prober → Teacher transitions reuse the cached prefix.
 		const teacher = composeInstructions("teacher");
 		assert.ok(
-			teacher.indexOf("## Learner source files") < teacher.indexOf("## Learner files"),
-			"the teacher's own 40-jobs section precedes the shared learner-files fragment",
+			teacher.indexOf("## Learner files") < teacher.indexOf("## Learner source files"),
+			"shared learner-files fragment precedes the teacher's own 40-jobs section for prefix caching",
 		);
 	});
 

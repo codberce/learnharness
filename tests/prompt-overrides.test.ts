@@ -170,15 +170,13 @@ describe("the source-derived segment list", () => {
 		assert.equal(prober[0].shared, true);
 		assert.equal(teacher[0].shared, true);
 		assert.equal(prober[0].sourceText.length > 0, true, "base prompt text loads");
-		// Fragments track the REAL source tree (numeric order, right agent dir),
-		// the agent's OWN fragments between the base and the shared/ appendix —
-		// the exact order composeInstructions loads them in (reorder, 2026-09-27:
-		// job and method lead, mechanics trail).
+		// v0.8 cache-preserving prefix order: system-prompt.md + shared/* lead FIRST
+		// so Prober → Teacher transitions reuse the cached prompt prefix, followed
+		// by the agent's own role fragments.
 		assert.deepEqual(
 			prober.map((s) => s.path),
 			[
 				"system-prompt.md",
-				"prober/10-probe-doctrine.md",
 				"shared/10-voice.md",
 				"shared/15-accuracy.md",
 				"shared/16-mental-model.md",
@@ -187,6 +185,7 @@ describe("the source-derived segment list", () => {
 				"shared/30-learner-files.md",
 				"shared/35-side-conversations.md",
 				"shared/40-formatting.md",
+				"prober/10-probe-doctrine.md",
 			],
 		);
 		assert.equal(teacher.some((s) => s.path === "teacher/05-method.md"), true);
@@ -250,11 +249,10 @@ describe("the source-derived segment list", () => {
 describe("composeInstructions: override honoring + the byte-identical source path", () => {
 	const { composeInstructions, createTeacherAgent } = teacherAgent;
 
-	it("switches-less composition is byte-identical to the pre-refactor loader", () => {
-		// The plain loader, rebuilt inline: base + the agent's own
-		// fragments + the shared/ appendix (the 2026-09-27 reorder),
-		// trimmed, empties dropped, joined with the separator.
-		const oldLoader = (kind: "prober" | "teacher") => {
+	it("switches-less composition matches the v0.8 cache-preserving prefix loader", () => {
+		// Base + shared/* first (shared cached prefix across Prober → Teacher),
+		// followed by the agent's own fragments, trimmed, empties dropped.
+		const expectedLoader = (kind: "prober" | "teacher") => {
 			const fragmentsOf = (dir: string) =>
 				fs
 					.readdirSync(dir)
@@ -265,12 +263,12 @@ describe("composeInstructions: override honoring + the byte-identical source pat
 			const base = fs.readFileSync("src/agent/system-prompt.md", "utf-8").trim();
 			return [
 				base,
-				...fragmentsOf(`src/agent/prompts/${kind}`),
 				...fragmentsOf("src/agent/prompts/shared"),
+				...fragmentsOf(`src/agent/prompts/${kind}`),
 			].join("\n\n---\n\n");
 		};
-		assert.equal(composeInstructions("teacher"), oldLoader("teacher"));
-		assert.equal(composeInstructions("prober"), oldLoader("prober"));
+		assert.equal(composeInstructions("teacher"), expectedLoader("teacher"));
+		assert.equal(composeInstructions("prober"), expectedLoader("prober"));
 	});
 
 	it("an enabled override swaps in; switch off or file absent composes source", () => {

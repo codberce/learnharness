@@ -820,6 +820,30 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
+				<SettingsRow
+					label="Teaching cadence"
+					hint="Rigorous verifies every sub-step; Flow batches explanations before checking"
+					testid="agent-cadence-row"
+				>
+					<SettingsSegmentedControl
+						label="Teaching cadence"
+						testidPrefix="agent-cadence"
+						options={[{ value: "rigorous", label: "Rigorous" }, { value: "flow", label: "Flow" }]}
+						value={agent?.cadence === "flow" ? "flow" : "rigorous"}
+						onChange={(cadence) => onSectionChange({ ...agent, cadence })}
+					/>
+				</SettingsRow>
+				<SettingsRow
+					label="Extract clarification side-chats"
+					hint="Include insights from inline side-chat Q&A when extracting propositions into your knowledge graph"
+					testid="agent-extract-sidechats-row"
+				>
+					<Toggle
+						label="Extract clarification side-chats"
+						checked={agent?.extractSideChats === true}
+						onChange={(extractSideChats) => onSectionChange({ ...agent, extractSideChats })}
+					/>
+				</SettingsRow>
 				{TOGGLE_TOOLS.map((id) => (
 					<SettingsRow
 						key={id}
@@ -921,9 +945,35 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
+				<SettingsRow
+					label="Allow Jina Reader fallback"
+					hint="Route JS-heavy pages through r.jina.ai when direct fetch fails (off by default for privacy)"
+					testid="search-jina-fallback-row"
+				>
+					<Toggle
+						label="Allow Jina Reader fallback"
+						checked={agent?.search?.allowJinaFallback === true}
+						onChange={(allowJinaFallback) =>
+							onSectionChange({ ...agent, search: { ...agent?.search, allowJinaFallback } })
+						}
+					/>
+				</SettingsRow>
 			</SettingsGroup>
 
 			<SettingsGroup label="Context" testid="group-context">
+				<SettingsRow
+					label="Compaction model"
+					hint="Use the Cheap model slot for cheaper/faster transcript summarization, or keep the Session model"
+					testid="compaction-row-model-slot"
+				>
+					<SettingsSegmentedControl
+						label="Compaction model"
+						testidPrefix="compaction-model-slot"
+						options={[{ value: "session", label: "Session" }, { value: "cheap", label: "Cheap slot" }]}
+						value={compaction?.modelSlot === "cheap" ? "cheap" : "session"}
+						onChange={(modelSlot) => onCompactionChange({ ...compaction, modelSlot })}
+					/>
+				</SettingsRow>
 				<SettingsRow
 					label="Compaction threshold"
 					hint={`${resolvedCompaction.thresholdTokens} tok`}

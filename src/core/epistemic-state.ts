@@ -505,3 +505,79 @@ export function selectDailyPracticeQueue(
 	}
 	return picked;
 }
+
+export interface RetrievalWarmupCandidate {
+	nodeId: string;
+	name: string;
+	statement: string;
+	status: EpistemicStatus;
+	retrievability: number;
+	downstreamCount: number;
+}
+
+/** Select up to `maxItems` decaying/fragile prior propositions relevant to a new session's opening topic
+ *  for a quick 60-second retrieval warmup before introducing new material. */
+export function selectRetrievalWarmupCandidates(
+	topicText: string,
+	epistemic: EpistemicSnapshot,
+	nodes: readonly GraphNode[],
+	maxItems = 3,
+): RetrievalWarmupCandidate[] {
+	const topicTokens = new Set(
+		topicText
+			.toLowerCase()
+			.split(/[^a-z0-9]+/)
+			.filter((w) => w.length >= 3),
+	);
+	if (topicTokens.size === 0 || nodes.length === 0) return [];
+	const byId = new Map(nodes.map((n) => [n.id, n]));
+	const scored: Array<{ candidate: RetrievalWarmupCandidate; score: number }> = [];
+	for (const st of Object.values(epistemic.nodes)) {
+		const isAtRisk =
+			st.status === "decaying" ||
+			st.status === "fragile" ||
+			st.status === "misconceived" ||
+			(st.retrievability != null && st.retrievability < 0.85);
+		if (!isAtRisk) continue;
+		const node = byId.get(st.nodeId);
+		if (!node) continue;
+		const haystack = `${node.name} ${node.statement} ${node.aliases.join(" ")}`.toLowerCase();
+		let overlap = 0;
+		for (const tok of topicTokens) {
+			if (haystack.includes(tok)) overlap++;
+		}
+		if (overlap === 0) continue;
+		const urgency =
+			st.status === "misconceived" ? 2.5 : st.status === "fragile" ? 2.0 : st.status === "decaying" ? 1.4 : 1.0;
+		const score = overlap * urgency + st.blastRadius * 0.25;
+		scored.push({
+			score,
+			candidate: {
+				nodeId: node.id,
+				name: node.name,
+				statement: node.statement,
+				status: st.status,
+				retrievability: st.retrievability ?? 0.5,
+				downstreamCount: st.downstreamCount,
+			},
+		});
+	}
+	return scored
+		.sort((a, b) => b.score - a.score)
+		.slice(0, maxItems)
+		.map((s) => s.candidate);
+}
+
+export function formatRetrievalWarmupPrompt(candidates: readonly RetrievalWarmupCandidate[]): string | undefined {
+	if (candidates.length === 0) return undefined;
+	const lines = candidates.map(
+		(c) =>
+			`- **${c.name}** (${c.status}, R≈${Math.round(c.retrievability * 100)}%${c.downstreamCount > 0 ? `, ${c.downstreamCount} dependents` : ""}): ${c.statement}`,
+	);
+	return [
+		"## Session-Opening Retrieval Warmup (60s)",
+		"Before diving into new material, the learner has related prior propositions whose memory trace is fading or fragile:",
+		...lines,
+		"Consider opening with one brief 60-second active-recall check on the highest-leverage prerequisite above before building forward.",
+	].join("\n");
+}

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Compile } from "typebox/compile";
 import type { PluginBackendContext, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
 import { activate } from "../src/backend.ts";
-import { definition, instructions, practiceInstructions, problemDefinition, isReady, normalizeLineEndings, readTests } from "../src/contract.ts";
+import { definition, instructions, practiceInstructions, probeInstructions, problemDefinition, isReady, normalizeLineEndings, readTests } from "../src/contract.ts";
 import { findLanguage } from "../src/editor.ts";
 
 const question = Compile(definition.questionSchema);
@@ -11,7 +11,7 @@ const answer = Compile(definition.answerSchema);
 const tests = { program: "node", args: ["-"], code: "process.exit(0);" };
 const modelSolution = "```python\ndef example():\n    return 42\n```\n\nReturn the requested value.";
 
-test("teacher question and practice problem register separately with role-scoped instructions and cleanup", () => {
+test("teacher/prober question and practice problem register separately with role-scoped instructions and cleanup", () => {
   const calls: unknown[] = [];
   const cleanup = activate({
     registerQuestionType(value) { calls.push(value); return () => { calls.push("question disposed"); }; },
@@ -20,22 +20,25 @@ test("teacher question and practice problem register separately with role-scoped
   } as PluginBackendContext);
   const registered = calls[0] as PluginQuestionTypeDefinition;
   assert.equal(typeof registered.gradeAnswer, "function");
-  const { gradeAnswer: _grader, ...rest } = registered;
+  assert.equal(typeof registered.validateQuestion, "function");
+  const { gradeAnswer: _grader, validateQuestion: _valQ, ...rest } = registered;
   assert.deepEqual(rest, definition);
-  const problem = calls[1] as typeof problemDefinition & { processSubmission: unknown };
-  const { processSubmission, ...problemRest } = problem;
+  const problem = calls[1] as typeof problemDefinition & { processSubmission: unknown; validateProblem: unknown };
+  const { processSubmission, validateProblem, ...problemRest } = problem;
   assert.equal(typeof processSubmission, "function");
+  assert.equal(typeof validateProblem, "function");
   assert.deepEqual(problemRest, problemDefinition);
   assert.equal(problemDefinition.tool.toolName, "coding_problem");
   assert.deepEqual(calls[2], { agents: ["practice"], text: practiceInstructions });
   assert.deepEqual(calls[3], { agents: ["teacher"], text: instructions });
+  assert.deepEqual(calls[4], { agents: ["prober"], text: probeInstructions });
   assert.equal(definition.teach.toolName, "coding_question");
-  assert.equal("probe" in definition, false);
+  assert.equal(definition.probe.toolName, "coding_probe");
   assert.equal("execute" in definition, false);
   assert.equal(definition.showThinking, true);
   assert.equal("validateAnswer" in definition, false);
   cleanup();
-  assert.deepEqual(calls.slice(4), ["instructions disposed", "instructions disposed", "problem disposed", "question disposed"]);
+  assert.deepEqual(calls.slice(5), ["instructions disposed", "instructions disposed", "instructions disposed", "problem disposed", "question disposed"]);
 });
 
 test("practice requires language and tests, shares the code schema and keeps the solution in host common fields", () => {

@@ -69,6 +69,11 @@ export function KeyboardShortcuts() {
 			// Provider capture already suppressed native Tab without stopping
 			// target propagation. Keep the legacy unprovided fixture fallback.
 			if (e.key === "Tab") {
+				// Respect accessibility opt-in for native browser Tab focus navigation.
+				try {
+					if (typeof document !== "undefined" && document.documentElement?.dataset?.nativeTab === "1") return;
+					if (typeof window !== "undefined" && /^https?:/.test(window.location?.protocol ?? "") && window.localStorage.getItem("lh:native-tab") === "1") return;
+				} catch {}
 				if (!controller) e.preventDefault();
 				if (e.shiftKey) {
 					if (!dispatchFocusedPluginShortcut("cycle-thinking", controller))
@@ -211,6 +216,26 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 						</div>
 					);
 				})}
+				<div className="mb-4" data-testid="kbd-cheat-v08">
+					<div className="mb-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">
+						Graph &amp; Flashcards
+					</div>
+					<div className="flex flex-col gap-1">
+						{[
+							["Lasso multi-select nodes on graph", "Shift + Drag"],
+							["Undo last flashcard rating", "Mod + Z"],
+							["Reveal flashcard answer", "Space / Enter"],
+							["Grade flashcard (Again / Hard / Good / Easy)", "1 – 4"],
+						].map(([label, keys]) => (
+							<div key={label} className="flex items-center justify-between gap-4 text-sm">
+								<span className="text-muted-foreground">{label}</span>
+								<kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">
+									{keys}
+								</kbd>
+							</div>
+						))}
+					</div>
+				</div>
 				{[...new Set(pluginRows.map(row => row.pluginId))].map(pluginId => <div key={pluginId} className="mb-4" data-testid={`kbd-cheat-plugin-${pluginId}`}>
 					<div className="mb-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">{pluginRows.find(row => row.pluginId === pluginId)!.pluginName}</div>
 					{pluginRows.filter(row => row.pluginId === pluginId).map(row => <div key={row.id} className="mb-1 text-sm">

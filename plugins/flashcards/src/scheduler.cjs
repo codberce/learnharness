@@ -14,6 +14,21 @@ const round8 = (v) => +v.toFixed(8);
 const DECAY = -W[20];
 const FACTOR = round8(Math.exp(Math.pow(DECAY, -1) * Math.log(0.9)) - 1);
 
+function resolveWeights(weights) {
+  if (!Array.isArray(weights) || weights.length !== W.length) return W;
+  if (weights.some((v) => typeof v !== 'number' || !Number.isFinite(v) || v < 0)) return W;
+  if (weights[20] <= 0.01 || weights[20] > 0.95) return W;
+  return weights;
+}
+
+function decayAndFactor(weights) {
+  const w = resolveWeights(weights);
+  if (w === W) return { decay: DECAY, factor: FACTOR };
+  const decay = -w[20];
+  const factor = round8(Math.exp(Math.pow(decay, -1) * Math.log(0.9)) - 1);
+  return { decay, factor };
+}
+
 function timestamp(now) {
   if (!Number.isFinite(now) || !Number.isFinite(new Date(now).getTime())) {
     throw new RangeError('Expected a finite epoch-millisecond timestamp');
@@ -70,9 +85,11 @@ function settingsFor(settings) {
   }
   const dayStart = settings.dayStart ?? 4;
   dayBounds(0, dayStart);
+  const w = resolveWeights(settings.weights);
+  const { decay, factor } = decayAndFactor(w);
   return {
-    learningSteps, relearningSteps, dayStart,
-    modifier: round8((Math.pow(retention, 1 / DECAY) - 1) / FACTOR),
+    learningSteps, relearningSteps, dayStart, w, decay, factor,
+    modifier: round8((Math.pow(retention, 1 / decay) - 1) / factor),
   };
 }
 
@@ -84,32 +101,32 @@ function createSchedule(now = Date.now()) {
   };
 }
 
-function initDifficulty(rating) {
-  return round8(W[4] - Math.exp((rating - 1) * W[5]) + 1);
+function initDifficulty(rating, w = W) {
+  return round8(w[4] - Math.exp((rating - 1) * w[5]) + 1);
 }
 
-function nextDifficulty(difficulty, rating) {
-  const delta = round8(-W[6] * (rating - 3) * (10 - difficulty) / 9);
-  return clamp(round8(W[7] * initDifficulty(4) + (1 - W[7]) * (difficulty + delta)), 1, 10);
+function nextDifficulty(difficulty, rating, w = W) {
+  const delta = round8(-w[6] * (rating - 3) * (10 - difficulty) / 9);
+  return clamp(round8(w[7] * initDifficulty(4, w) + (1 - w[7]) * (difficulty + delta)), 1, 10);
 }
 
-function shortStability(stability, rating) {
-  const increase = Math.pow(stability, -W[19]) * Math.exp(W[17] * (rating - 3 + W[18]));
+function shortStability(stability, rating, w = W) {
+  const increase = Math.pow(stability, -w[19]) * Math.exp(w[17] * (rating - 3 + w[18]));
   return round8(clamp(stability * (rating >= 3 ? Math.max(increase, 1) : increase), 0.001, 36500));
 }
 
-function reviewStability(schedule, rating, elapsed) {
+function reviewStability(schedule, rating, elapsed, w = W, decay = DECAY, factor = FACTOR) {
   const { difficulty: d, stability: s } = schedule;
-  const r = round8(Math.pow(1 + FACTOR * elapsed / s, DECAY));
+  const r = round8(Math.pow(1 + factor * elapsed / s, decay));
   if (rating === 1) {
-    const forgotten = round8(clamp(W[11] * Math.pow(d, -W[12]) *
-      (Math.pow(s + 1, W[13]) - 1) * Math.exp((1 - r) * W[14]), 0.001, 36500));
-    return clamp(round8(s / Math.exp(W[17] * W[18])), 0.001, forgotten);
+    const forgotten = round8(clamp(w[11] * Math.pow(d, -w[12]) *
+      (Math.pow(s + 1, w[13]) - 1) * Math.exp((1 - r) * w[14]), 0.001, 36500));
+    return clamp(round8(s / Math.exp(w[17] * w[18])), 0.001, forgotten);
   }
-  const hard = rating === 2 ? W[15] : 1;
-  const easy = rating === 4 ? W[16] : 1;
-  return round8(clamp(s * (1 + Math.exp(W[8]) * (11 - d) * Math.pow(s, -W[9]) *
-    (Math.exp((1 - r) * W[10]) - 1) * hard * easy), 0.001, 36500));
+  const hard = rating === 2 ? w[15] : 1;
+  const easy = rating === 4 ? w[16] : 1;
+  return round8(clamp(s * (1 + Math.exp(w[8]) * (11 - d) * Math.pow(s, -w[9]) *
+    (Math.exp((1 - r) * w[10]) - 1) * hard * easy), 0.001, 36500));
 }
 
 function interval(stability, settings) {
@@ -158,10 +175,11 @@ function applyFuzz(days, random = Math.random) {
   return min + Math.floor(random() * (max - min + 1));
 }
 
-function retrievability(schedule, now = Date.now(), dayStart = 4) {
+function retrievability(schedule, now = Date.now(), dayStart = 4, weights = undefined) {
   if (!schedule || !schedule.stability || schedule.stability <= 0 || schedule.last_review == null) return null;
   const elapsed = Math.max(0, ordinal(now, dayStart) - ordinal(schedule.last_review, dayStart));
-  return round8(Math.pow(1 + FACTOR * elapsed / schedule.stability, DECAY));
+  const { decay, factor } = decayAndFactor(weights);
+  return round8(Math.pow(1 + factor * elapsed / schedule.stability, decay));
 }
 
 function rate(schedule, rating, now = Date.now(), settings = {}, random = Math.random) {
@@ -171,6 +189,7 @@ function rate(schedule, rating, now = Date.now(), settings = {}, random = Math.r
     throw new RangeError('Invalid schedule state');
   }
   const options = settingsFor(settings);
+  const { w, decay, factor } = options;
   const steps = schedule.state === 2 || schedule.state === 3
     ? options.relearningSteps : options.learningSteps;
   if (steps.length && schedule.learning_steps >= steps.length) {
@@ -181,12 +200,12 @@ function rate(schedule, rating, now = Date.now(), settings = {}, random = Math.r
     Math.max(0, ordinal(now, options.dayStart) - ordinal(schedule.last_review, options.dayStart));
   const next = { ...schedule, elapsed_days: elapsed, reps: schedule.reps + 1, last_review: now };
   if (schedule.state === 0) {
-    next.stability = Math.max(W[rating - 1], 0.1);
-    next.difficulty = clamp(initDifficulty(rating), 1, 10);
+    next.stability = Math.max(w[rating - 1], 0.1);
+    next.difficulty = clamp(initDifficulty(rating, w), 1, 10);
   } else {
-    next.difficulty = nextDifficulty(schedule.difficulty, rating);
+    next.difficulty = nextDifficulty(schedule.difficulty, rating, w);
     next.stability = schedule.state === 2
-      ? reviewStability(schedule, rating, elapsed) : shortStability(schedule.stability, rating);
+      ? reviewStability(schedule, rating, elapsed, w, decay, factor) : shortStability(schedule.stability, rating, w);
   }
   if (schedule.state !== 2 || rating === 1) {
     if (schedule.state === 2) next.lapses += 1;
@@ -197,10 +216,10 @@ function rate(schedule, rating, now = Date.now(), settings = {}, random = Math.r
     }
   } else {
     // Compute all passing intervals together to preserve the reference ordering.
-    const hard = Math.min(interval(reviewStability(schedule, 2, elapsed), options),
-      interval(reviewStability(schedule, 3, elapsed), options));
-    const good = Math.max(interval(reviewStability(schedule, 3, elapsed), options), hard + 1);
-    const easy = Math.max(interval(reviewStability(schedule, 4, elapsed), options), good + 1);
+    const hard = Math.min(interval(reviewStability(schedule, 2, elapsed, w, decay, factor), options),
+      interval(reviewStability(schedule, 3, elapsed, w, decay, factor), options));
+    const good = Math.max(interval(reviewStability(schedule, 3, elapsed, w, decay, factor), options), hard + 1);
+    const easy = Math.max(interval(reviewStability(schedule, 4, elapsed, w, decay, factor), options), good + 1);
     let scheduledDays = { 2: hard, 3: good, 4: easy }[rating];
     if (settings.fuzz === true) scheduledDays = applyFuzz(scheduledDays, random);
     next.scheduled_days = scheduledDays;
@@ -261,4 +280,17 @@ function isDue(schedule, now = Date.now(), startHour = 4) {
   return schedule.due <= now;
 }
 
-module.exports = { createSchedule, rate, preview, chooseCue, studyDay, dayBounds, isDue, applyFuzz, retrievability };
+module.exports = {
+  DEFAULT_WEIGHTS: W,
+  resolveWeights,
+  decayAndFactor,
+  createSchedule,
+  rate,
+  preview,
+  chooseCue,
+  studyDay,
+  dayBounds,
+  isDue,
+  applyFuzz,
+  retrievability,
+};

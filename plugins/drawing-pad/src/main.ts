@@ -8,6 +8,8 @@ import { Sheets, type SessionSheet } from "./state.ts";
 import { appendDrawing } from "./submission.ts";
 import { PEN } from "./icons.ts";
 import { appPalette, recolorReference } from "./theme.ts";
+import { SKETCH_PROBLEM_TYPE_ID, SKETCH_QUESTION_TYPE_ID, type SketchAnswerValue, type SketchPayload, type SketchQuestionPayload } from "./sketch-contract.ts";
+import { mountSketchAnswerEditor, mountSketchAnswered, mountSketchSubmissionEditor } from "./sketch-editor.ts";
 type SessionAction = Extract<PluginActionContext, { surface: "session" }>;
 interface OpenPad {
   session: SessionSheet;
@@ -63,7 +65,16 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         title: "Drawing pad", background: "opaque",
         content(container, signal) {
           if (pad.closed || signal.aborted) return;
-          const mounted = mountSheet(container, ctx, sheets, state, context.view.input, signal);
+          const mounted = mountSheet(container, ctx, sheets, state, context.view.input, signal, () => {
+            close(pad);
+            // Submit directly through the host's active composer submit button (no chat text needed).
+            if (typeof document !== "undefined") {
+              queueMicrotask(() => {
+                const submitBtn = document.querySelector<HTMLButtonElement>('button[type="submit"]:not(:disabled), button[aria-label*="Send"]:not(:disabled)');
+                submitBtn?.click();
+              });
+            }
+          });
           pad.mounted = mounted;
           return () => {
             mounted.dispose();
@@ -212,6 +223,26 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     cleanups.push(ctx.registerAction(toggleToolsAction));
     cleanups.push(ctx.registerAction(handAction));
     cleanups.push(ctx.placeAction({ id: "session-draw", actionId: "draw", location: "top-bar", sessions: ["teaching", "practice"] }));
+    const ocrLatex = async (imageBase64: string, mimeType: "image/png") => {
+      const res = await ctx.call<{ latex?: string; plainText?: string }>("ocr-latex", { imageBase64, mimeType });
+      return { latex: res?.latex ?? "", plainText: res?.plainText ?? "" };
+    };
+    if (typeof ctx.registerQuestionRenderer === "function") {
+      cleanups.push(ctx.registerQuestionRenderer({
+        id: SKETCH_QUESTION_TYPE_ID,
+        supportedContractVersions: [1],
+        mountAnswerEditor: (container, props) => mountSketchAnswerEditor(container, props as never, ocrLatex),
+        mountAnswered: (container, props) => mountSketchAnswered(container, props.answer as unknown as SketchAnswerValue, props.signal),
+      }));
+    }
+    if (typeof ctx.registerProblemRenderer === "function") {
+      cleanups.push(ctx.registerProblemRenderer({
+        id: SKETCH_PROBLEM_TYPE_ID,
+        supportedContractVersions: [1],
+        mountSubmissionEditor: (container, props) => mountSketchSubmissionEditor(container, props as never, ocrLatex),
+        mountSubmitted: (container, props) => mountSketchAnswered(container, props.submission as unknown as SketchAnswerValue, props.signal),
+      }));
+    }
     cleanups.push(ctx.registerSubmissionInterceptor({
       id: "drawing", priority: 0,
       hasPendingInput(target) {

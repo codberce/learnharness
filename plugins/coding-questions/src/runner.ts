@@ -1,10 +1,14 @@
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import util from "node:util";
+import vm from "node:vm";
 import type { CodingTestResult, CodingTests } from "./test-result.ts";
 
 const TIMEOUT_MS = 30_000;
+const SANDBOX_TIMEOUT_MS = 5_000;
 const OUTPUT_LIMIT = 64 * 1024;
+export const JS_SANDBOX_PROGRAM = "js-sandbox";
 
 function checkAbort(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException("Test run aborted", "AbortError");
@@ -192,7 +196,105 @@ async function observeProcess(
   });
 }
 
-/** Run the teacher's process recipe verbatim, without interpreting its language. */
+/** Extract the first fenced code block from a Markdown modelSolution. */
+export function extractFencedCode(markdown: string): string | null {
+  const match = /```[^\n]*\n([\s\S]*?)```/.exec(markdown);
+  if (!match) return null;
+  return match[1] ?? null;
+}
+
+/** Zero-dependency isolated JS execution using node:vm with NO host process/fs/require/network globals. */
+export function runSandboxedJsSync({ answer, tests, timeoutMs = SANDBOX_TIMEOUT_MS }: {
+  answer: string;
+  tests: CodingTests;
+  timeoutMs?: number;
+}): CodingTestResult {
+  const stdout = capture();
+  const stderr = capture();
+  const formatArgs = (...args: unknown[]) => args.map((a) => (typeof a === "string" ? a : util.inspect(a, { depth: 4 }))).join(" ") + "\n";
+
+  const makeAssert = () => ({
+    ok(value: unknown, msg?: string) {
+      if (!value) throw new Error(msg || "Assertion failed: expected truthy value");
+    },
+    strictEqual(actual: unknown, expected: unknown, msg?: string) {
+      if (!Object.is(actual, expected)) {
+        throw new Error(msg || `Assertion failed: expected ${util.inspect(expected)}, got ${util.inspect(actual)}`);
+      }
+    },
+    deepStrictEqual(actual: unknown, expected: unknown, msg?: string) {
+      if (!util.isDeepStrictEqual(actual, expected)) {
+        throw new Error(msg || `Assertion failed: expected ${util.inspect(expected)}, got ${util.inspect(actual)}`);
+      }
+    },
+    throws(fn: () => unknown, msg?: string) {
+      let threw = false;
+      try { fn(); } catch { threw = true; }
+      if (!threw) throw new Error(msg || "Assertion failed: expected function to throw");
+    },
+  });
+
+  // Isolated V8 context — explicitly omits process, require, fs, child_process, fetch, Buffer, global.
+  const sandbox: Record<string, unknown> = Object.create(null);
+  sandbox.ANSWER_TEXT = answer;
+  sandbox.readAnswer = () => answer;
+  sandbox.assert = Object.freeze(makeAssert());
+  sandbox.console = Object.freeze({
+    log: (...args: unknown[]) => stdout.append(Buffer.from(formatArgs(...args), "utf8")),
+    info: (...args: unknown[]) => stdout.append(Buffer.from(formatArgs(...args), "utf8")),
+    warn: (...args: unknown[]) => stderr.append(Buffer.from(formatArgs(...args), "utf8")),
+    error: (...args: unknown[]) => stderr.append(Buffer.from(formatArgs(...args), "utf8")),
+  });
+  sandbox.process = undefined;
+  sandbox.require = undefined;
+  sandbox.module = undefined;
+  sandbox.exports = undefined;
+  sandbox.fetch = undefined;
+  sandbox.Buffer = undefined;
+
+  const context = vm.createContext(sandbox, {
+    codeGeneration: { strings: true, wasm: false },
+  });
+  const effectiveTimeout = Math.max(50, Math.min(timeoutMs, TIMEOUT_MS));
+  try {
+    const script = new vm.Script(tests.code, { filename: "sandbox-tests.js" });
+    script.runInContext(context, { timeout: effectiveTimeout, breakOnSigint: true });
+    return {
+      status: "passed",
+      exitCode: 0,
+      stdout: stdout.text(),
+      stderr: stderr.text(),
+      stdoutTruncated: stdout.truncated(),
+      stderrTruncated: stderr.truncated(),
+    };
+  } catch (err) {
+    const msg = errorMessage(err);
+    const timedOut = /Script execution timed out/i.test(msg);
+    stderr.append(Buffer.from(msg + "\n", "utf8"));
+    return {
+      status: timedOut ? "error" : "failed",
+      exitCode: timedOut ? null : 1,
+      stdout: stdout.text(),
+      stderr: stderr.text(),
+      stdoutTruncated: stdout.truncated(),
+      stderrTruncated: stderr.truncated(),
+      ...(timedOut ? { message: `Sandboxed JS test exceeded the ${effectiveTimeout}ms timeout` } : {}),
+    };
+  }
+}
+
+/** Verify a posed problem's modelSolution synchronously when using js-sandbox. */
+export function verifyModelSolutionSync(modelSolution: string, tests: CodingTests): string[] | undefined {
+  if (tests.program !== JS_SANDBOX_PROGRAM) return undefined;
+  const code = extractFencedCode(modelSolution);
+  if (!code || !/\S/.test(code)) return undefined;
+  const outcome = runSandboxedJsSync({ answer: code, tests });
+  if (outcome.status === "passed") return undefined;
+  const detail = outcome.message || outcome.stderr.trim() || outcome.stdout.trim() || `exit ${outcome.exitCode}`;
+  return [`Model solution failed pose-time sandbox verification: ${detail.slice(0, 400)}`];
+}
+
+/** Run the teacher's process recipe verbatim, or route js-sandbox recipes into the isolated node:vm sandbox. */
 export async function runTests({ dataDirectory, questionId, answer, tests, signal }: {
   dataDirectory: string;
   questionId: string;
@@ -201,6 +303,9 @@ export async function runTests({ dataDirectory, questionId, answer, tests, signa
   signal?: AbortSignal;
 }): Promise<CodingTestResult> {
   checkAbort(signal);
+  if (tests.program === JS_SANDBOX_PROGRAM) {
+    return runSandboxedJsSync({ answer, tests });
+  }
   if (!questionId || questionId === "." || questionId === ".." || /[/\\\0]/u.test(questionId) || path.isAbsolute(questionId)) {
     throw new Error("questionId must be a single safe path segment");
   }

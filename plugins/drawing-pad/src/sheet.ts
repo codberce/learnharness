@@ -1,5 +1,5 @@
 import type { PluginButtonProps, PluginFrontendContext, PluginSessionViewInput, PluginWidgetHandle } from "learnharness-plugin-api";
-import { captureBackground } from "./capture.ts";
+import { captureBackground, exportSheet } from "./capture.ts";
 import { frame } from "./abort.ts";
 import { PEN, ERASER, HAND, UNDO } from "./icons.ts";
 import { referenceFor, mountReference } from "./reference.ts";
@@ -18,7 +18,7 @@ export interface MountedSheet {
   selectHand(): void;
 }
 export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, sheets: Sheets, state: SessionSheet,
-  input: PluginSessionViewInput, signal: AbortSignal): MountedSheet {
+  input: PluginSessionViewInput, signal: AbortSignal, onStandaloneSend?: () => void): MountedSheet {
   const root = document.createElement("div"); root.className = "drawing-pad-root";
   const toolbar = document.createElement("div"); toolbar.className = "drawing-pad-tools";
   toolbar.setAttribute("role", "group");
@@ -31,7 +31,13 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const canvas = document.createElement("canvas"); canvas.className = "drawing-pad-ink";
   canvas.setAttribute("aria-label", "Draw with a mouse or pen; pan with Hand or a right mouse drag");
   const status = document.createElement("div"); status.className = "drawing-pad-status"; status.setAttribute("role", "status");
-  paper.append(background, canvas); viewport.append(paper, status); root.append(toolbar, viewport); container.append(root);
+  // Compact bottom-right assist bar (OCR to LaTeX + standalone send) shown only when ink exists
+  const assistBar = document.createElement("div"); assistBar.className = "drawing-pad-assist"; assistBar.hidden = true;
+  const ocrBtn = document.createElement("button"); ocrBtn.type = "button"; ocrBtn.className = "drawing-pad-assist-btn"; ocrBtn.textContent = "To LaTeX";
+  const sendBtn = document.createElement("button"); sendBtn.type = "button"; sendBtn.className = "drawing-pad-assist-btn drawing-pad-assist-btn--primary"; sendBtn.textContent = "Send drawing";
+  const ocrResult = document.createElement("div"); ocrResult.className = "drawing-pad-ocr-pill"; ocrResult.hidden = true;
+  assistBar.append(ocrResult, ocrBtn, ...(onStandaloneSend ? [sendBtn] : []));
+  paper.append(background, canvas); viewport.append(paper, status); root.append(toolbar, viewport, assistBar); container.append(root);
   const buttons: PluginWidgetHandle<PluginButtonProps>[] = [];
   let disposed = false, preparing = !state.draft, active: Stroke | undefined, activeDraftId: number | undefined;
   let pointerId: number | undefined;
@@ -100,7 +106,59 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     status.setAttribute("role", failure ? "alert" : "status");
     status.textContent = failure ?? (preparing ? "Preparing drawing sheet…" : "");
     paper.hidden = !draft || preparing || !!failure;
+    assistBar.hidden = preparing || !!failure || pointerId !== undefined || !draft?.strokes.length;
   };
+  ocrBtn.addEventListener("click", async () => {
+    if (disposed || preparing || !!failure || !state.draft?.strokes.length) return;
+    flush();
+    const captured = sheets.capture(state);
+    if (!captured || !captured.sendImage) return;
+    ocrBtn.disabled = true;
+    ocrBtn.textContent = "Reading…";
+    ocrResult.hidden = false;
+    ocrResult.textContent = "Transcribing handwriting…";
+    try {
+      const exported = await exportSheet(captured, signal);
+      if (disposed || signal.aborted) return;
+      const res = await ctx.call<{ latex?: string; plainText?: string }>("ocr-latex", {
+        imageBase64: exported.data,
+        mimeType: exported.mimeType,
+      });
+      if (disposed || signal.aborted) return;
+      const latex = res?.latex || res?.plainText || "";
+      ocrResult.replaceChildren();
+      const textSpan = document.createElement("span");
+      textSpan.textContent = latex || "No legible notation detected.";
+      ocrResult.append(textSpan);
+      if (latex && typeof navigator !== "undefined" && navigator.clipboard) {
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "drawing-pad-assist-copy";
+        copyBtn.textContent = "Copy";
+        copyBtn.addEventListener("click", () => {
+          void navigator.clipboard.writeText(latex);
+          copyBtn.textContent = "Copied";
+        });
+        ocrResult.append(copyBtn);
+      }
+    } catch (err) {
+      if (!disposed && !signal.aborted) {
+        ocrResult.textContent = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      if (!disposed && !signal.aborted) {
+        ocrBtn.disabled = false;
+        ocrBtn.textContent = "To LaTeX";
+      }
+    }
+  }, { signal });
+  if (onStandaloneSend) {
+    sendBtn.addEventListener("click", () => {
+      if (disposed || preparing || !!failure || !state.draft?.strokes.length) return;
+      flush();
+      onStandaloneSend();
+    }, { signal });
+  }
   const layout = (): boolean => {
     const draft = state.draft;
     if (disposed || !draft) return false;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
+import { ArrowRightIcon, CameraIcon, CornerDownLeftIcon, SquareIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
@@ -61,6 +61,9 @@ export function ChatSessionComposer({
 	nextProblem,
 	onNext,
 	pendingInput = false,
+	capturedImages = [],
+	onCaptureImage,
+	onRemoveImage,
 }: {
 	busy: boolean;
 	value: string;
@@ -77,10 +80,13 @@ export function ChatSessionComposer({
 	nextProblem?: boolean;
 	onNext?: () => void;
 	pendingInput?: boolean;
+	capturedImages?: ReadonlyArray<{ type: "image"; data: string; mimeType: string }>;
+	onCaptureImage?: (image: { type: "image"; data: string; mimeType: string }) => void;
+	onRemoveImage?: (index: number) => void;
 }) {
 	const [draft, setDraft] = useState(value);
 	useLayoutEffect(() => { setDraft(value); }, [revision, value]);
-	const canSend = sendAllowed && (draft.trim().length > 0 || dictationActive || pendingInput);
+	const canSend = sendAllowed && (draft.trim().length > 0 || dictationActive || pendingInput || capturedImages.length > 0);
 	const applyDraft = useCallback((next: string) => {
 		setDraft(next);
 		onChange(next);
@@ -100,6 +106,9 @@ export function ChatSessionComposer({
 			placeholder={placeholder}
 			nextProblem={nextProblem}
 			onNext={onNext}
+			capturedImages={capturedImages}
+			onCaptureImage={onCaptureImage}
+			onRemoveImage={onRemoveImage}
 		/>
 	);
 }
@@ -119,6 +128,9 @@ export function Composer({
 	onNext,
 	defaultDropTarget = true,
 	fileInsertion = true,
+	capturedImages = [],
+	onCaptureImage,
+	onRemoveImage,
 }: {
 	busy: boolean;
 	value: string;
@@ -147,6 +159,9 @@ export function Composer({
 	/** Neutral plugin composers opt out without changing core defaults. */
 	defaultDropTarget?: boolean;
 	fileInsertion?: boolean;
+	capturedImages?: ReadonlyArray<{ type: "image"; data: string; mimeType: string }>;
+	onCaptureImage?: (image: { type: "image"; data: string; mimeType: string }) => void;
+	onRemoveImage?: (index: number) => void;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const act = () => {
@@ -157,6 +172,19 @@ export function Composer({
 	};
 	const ownInputRef = useRef<HTMLDivElement>(null);
 	const editorRef = inputRef ?? ownInputRef;
+	const cameraInputRef = useRef<HTMLInputElement>(null);
+	const handleCameraFile = (file: File | undefined) => {
+		if (!file || !onCaptureImage) return;
+		const reader = new FileReader();
+		reader.onload = () => {
+			const dataUrl = typeof reader.result === "string" ? reader.result : "";
+			const comma = dataUrl.indexOf(",");
+			if (comma < 0) return;
+			const mime = file.type && file.type.startsWith("image/") ? file.type : "image/jpeg";
+			onCaptureImage({ type: "image", data: dataUrl.slice(comma + 1), mimeType: mime });
+		};
+		reader.readAsDataURL(file);
+	};
 	return (
 		<form
 			data-testid="composer"
@@ -166,6 +194,31 @@ export function Composer({
 				act();
 			}}
 		>
+			<div className="flex min-w-0 flex-1 flex-col gap-1">
+				{capturedImages.length > 0 && (
+					<div className="flex flex-wrap gap-1.5 px-2 pt-1" data-testid="composer-captured-images">
+						{capturedImages.map((img, idx) => (
+							<div key={idx} className="relative">
+								{/* eslint-disable-next-line @next/next/no-img-element */}
+								<img
+									src={`data:${img.mimeType};base64,${img.data}`}
+									alt={`Captured work photo ${idx + 1}`}
+									className="size-12 rounded-md border object-cover"
+								/>
+								{onRemoveImage && (
+									<button
+										type="button"
+										aria-label="Remove photo"
+										onClick={() => onRemoveImage(idx)}
+										className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full border bg-card text-foreground shadow-xs hover:bg-accent"
+									>
+										<XIcon className="size-2.5" />
+									</button>
+								)}
+							</div>
+						))}
+					</div>
+				)}
 			<PathInput
 				ref={editorRef}
 				value={value}
@@ -197,6 +250,32 @@ export function Composer({
 				autoFocus={autoFocus}
 				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 			/>
+			</div>
+			{onCaptureImage && (
+				<>
+					<input
+						ref={cameraInputRef}
+						type="file"
+						accept="image/*"
+						capture="environment"
+						className="hidden"
+						onChange={(e) => {
+							handleCameraFile(e.target.files?.[0]);
+							e.target.value = "";
+						}}
+					/>
+					<button
+						type="button"
+						data-testid="mobile-camera-capture"
+						aria-label="Snap photo of handwritten work"
+						title="Snap photo of handwritten work"
+						onClick={() => cameraInputRef.current?.click()}
+						className="flex size-10 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground md:hidden"
+					>
+						<CameraIcon className="size-4" />
+					</button>
+				</>
+			)}
 			<AttachFilesButton editorRef={editorRef} />
 			{/* The button follows the text (owner report 2026-10-03): while
 				 a turn runs WITH text typed it stays the SEND affordance

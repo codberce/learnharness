@@ -811,18 +811,56 @@ export function Chat({
 			}, attempt.accepted, undefined, attempt.refused);
 		});
 	};
+	const [capturedImages, setCapturedImages] = useState<Array<{ type: "image"; data: string; mimeType: string }>>([]);
+	const capturedImagesRef = useRef(capturedImages);
+	capturedImagesRef.current = capturedImages;
+	const [editingBranchMsg, setEditingBranchMsg] = useState<{ id: string; text: string } | null>(null);
+	const [branchingInline, setBranchingInline] = useState(false);
+	const [ttsEnabled, setTtsEnabled] = useState(true);
+	useEffect(() => {
+		try {
+			const v = localStorage.getItem("lh:tts-enabled");
+			if (v !== null) setTtsEnabled(v !== "0");
+		} catch {}
+		const onPref = (ev: Event) => {
+			const detail = (ev as CustomEvent<boolean>).detail;
+			if (typeof detail === "boolean") setTtsEnabled(detail);
+		};
+		window.addEventListener("lh:tts-pref-changed", onPref);
+		return () => window.removeEventListener("lh:tts-pref-changed", onPref);
+	}, []);
+	const submitInlineBranch = async () => {
+		if (!editingBranchMsg || branchingInline) return;
+		setBranchingInline(true);
+		try {
+			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/branch`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ upToMessageId: editingBranchMsg.id, editedText: editingBranchMsg.text }),
+			});
+			const data = (await res.json()) as { id?: string };
+			if (res.ok && data.id) {
+				setEditingBranchMsg(null);
+				window.location.assign(`/chat/${data.id}`);
+			}
+		} finally {
+			setBranchingInline(false);
+		}
+	};
+
 	const prepareText = (supplied?: string, openingAccepted?: () => void, beforePost?: (captured: string) => boolean) => {
 		const target = textTarget();
 		if (!target || pendingRef.current || pluginOwnsDock || activeProblemRef.current || compacting) return Promise.resolve(false);
 		if (!busyRef.current && zeroKeys) { setSetupOpen(true); return Promise.resolve(false); }
 		if (!busyRef.current && selectedModelUnavailable(catalog, selectedModel)) { openModelPicker(); return Promise.resolve(false); }
 		let captured = "", capturedRevision = 0;
-		return runSubmission(target, () => { capturedRevision = composerEditRevision.current; return { type: "text", content: { text: captured = supplied ?? textRef.current.trim(), images: [] } }; }, () => submissionLive.current.ready && !pendingQuestionOf(submissionLive.current.nativeMessages) && !pendingPluginQuestionOf(submissionLive.current.nativeMessages) && !activeProblemOf(submissionLive.current.nativeMessages), async (prepared, attempt) => {
+		const pendingImgs = [...capturedImagesRef.current];
+		return runSubmission(target, () => { capturedRevision = composerEditRevision.current; return { type: "text", content: { text: captured = supplied ?? textRef.current.trim(), images: pendingImgs } }; }, () => submissionLive.current.ready && !pendingQuestionOf(submissionLive.current.nativeMessages) && !pendingPluginQuestionOf(submissionLive.current.nativeMessages) && !activeProblemOf(submissionLive.current.nativeMessages), async (prepared, attempt) => {
 			if (prepared.type !== "text") return false;
 			if (!prepared.content.text.trim() && !prepared.content.images.length) throw new Error("Message text or images are required. Your input has been kept.");
 			if (beforePost && !beforePost(captured)) { attempt.cancel(); return false; }
 			draftRef.current = captured;
-			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); openingAccepted?.(); attempt.accepted(); };
+			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); if (pendingImgs.length) setCapturedImages([]); openingAccepted?.(); attempt.accepted(); };
 			attempt.deliver();
 			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused);
 			return send({ type: "text", text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) }, accepted, undefined, attempt.refused);
@@ -1947,10 +1985,55 @@ export function Chat({
 												{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
 												    sits INSIDE the rail, same mono-xs register and same 1ch
 												    rail as the thinking rows — one quote geometry. */}
-												<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
-												<div className="lh-prose whitespace-pre-wrap text-foreground">
-													<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
+												<div className="flex items-center justify-between gap-2">
+													<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
+													{!busy && m.id && (
+														<button
+															type="button"
+															data-testid="message-edit-branch"
+															onClick={() =>
+																setEditingBranchMsg({
+																	id: m.id,
+																	text: m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n"),
+																})
+															}
+															className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground"
+														>
+															Edit &amp; branch
+														</button>
+													)}
 												</div>
+												{editingBranchMsg?.id === m.id ? (
+													<div className="mt-1.5 flex flex-col gap-1.5" data-testid="inline-branch-editor">
+														<textarea
+															value={editingBranchMsg.text}
+															onChange={(e) => setEditingBranchMsg({ ...editingBranchMsg, text: e.target.value })}
+															rows={3}
+															className="w-full rounded-md border bg-background p-2 font-sans text-sm text-foreground outline-none focus:border-ring"
+														/>
+														<div className="flex items-center justify-end gap-1.5">
+															<button
+																type="button"
+																onClick={() => setEditingBranchMsg(null)}
+																className="rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent"
+															>
+																Cancel
+															</button>
+															<button
+																type="button"
+																disabled={branchingInline || !editingBranchMsg.text.trim()}
+																onClick={() => void submitInlineBranch()}
+																className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+															>
+																{branchingInline ? "Branching…" : "Branch from edit"}
+															</button>
+														</div>
+													</div>
+												) : (
+													<div className="lh-prose whitespace-pre-wrap text-foreground">
+														<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
+													</div>
+												)}
 												<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
 											</div>
 									) : (
@@ -2049,7 +2132,7 @@ export function Chat({
 												}
 											})}
 										</MessageContent>
-										{m.role === "assistant" && !busy && (() => {
+										{m.role === "assistant" && !busy && ttsEnabled && (() => {
 											const spokenText = m.parts
 												.flatMap((p) => (p.type === "text" && "text" in p && typeof p.text === "string" ? [p.text] : []))
 												.join("\n\n")
@@ -2212,6 +2295,9 @@ export function Chat({
 							onStop={abortInFlightTurn}
 							sendAllowed={sendAllowed}
 							dictationActive={dictation.active}
+							capturedImages={capturedImages}
+							onCaptureImage={(img) => setCapturedImages((prev) => [...prev, img])}
+							onRemoveImage={(idx) => setCapturedImages((prev) => prev.filter((_, i) => i !== idx))}
 							onEscape={dictation.active ? dictation.cancel : undefined}
 							// The pause affordance (owner round 16): the placeholder
 							// IS the hint — empty state, exactly where Enter-on-empty
@@ -2994,7 +3080,7 @@ export function DockOverlay({
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
 			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
-			<div ref={blockRef} className="relative bg-background pb-5">
+			<div ref={blockRef} className="relative bg-background pb-16 md:pb-5">
 				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>

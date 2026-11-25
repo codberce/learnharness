@@ -3,8 +3,44 @@ const { randomUUID, createHash } = require('node:crypto');
 const path = require('node:path');
 const { openStore } = require('./store.cjs');
 const scheduler = require('./scheduler.cjs');
+const { optimizeParameters } = require('./optimizer.cjs');
 const { statistics, statisticsSummary } = require('./statistics.cjs');
 const fileGeneration = require('./file-generation.cjs');
+
+function tokenizeRecall(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/\\\(|\\\)|\\\[|\\\]|\$\$?/g, ' ')
+    .replace(/[^a-z0-9_]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 1);
+}
+
+function heuristicGradeTypedRecall(typedAnswer, expectedAnswer) {
+  const expected = tokenizeRecall(expectedAnswer);
+  const typed = tokenizeRecall(typedAnswer);
+  if (!typed.length) {
+    return { verdict: 'incorrect', suggestedRating: 1, feedback: 'No answer entered — review the canonical answer and mark Again.', source: 'heuristic' };
+  }
+  if (!expected.length) {
+    return { verdict: 'partial', suggestedRating: 3, feedback: 'Compare your recall against the canonical answer below.', source: 'heuristic' };
+  }
+  const expSet = new Set(expected);
+  const typedSet = new Set(typed);
+  let hits = 0;
+  for (const tok of typedSet) if (expSet.has(tok)) hits++;
+  const recall = hits / expSet.size;
+  const precision = hits / typedSet.size;
+  const f1 = recall + precision > 0 ? (2 * recall * precision) / (recall + precision) : 0;
+  if (f1 >= 0.72 || recall >= 0.85) {
+    return { verdict: 'correct', suggestedRating: f1 >= 0.9 ? 4 : 3, feedback: 'Your recall captures the key terms of the canonical answer.', source: 'heuristic' };
+  }
+  if (f1 >= 0.36 || recall >= 0.45) {
+    return { verdict: 'partial', suggestedRating: 2, feedback: 'Partially right — check the missing details in the canonical answer.', source: 'heuristic' };
+  }
+  return { verdict: 'incorrect', suggestedRating: 1, feedback: 'Key concepts appear missing compared to the canonical answer.', source: 'heuristic' };
+}
 
 const { graphInstructions: instructions, graphPromptFor: promptFor } = require('./generation-prompts.cjs');
 const resultSchema = {
@@ -19,14 +55,15 @@ const fingerprint = (input) => createHash('sha256').update(JSON.stringify(input)
 const activeBatch = (s) => s.batches.findLast(b => ['running', 'cancelling'].includes(b.status));
 const memberships = (s, id) => s.decks.filter(d => d.propositionIds.includes(id)).map(d => d.id);
 const isLocal = p => p.origin === 'file' || p.origin === 'manual';
-const reviewConfiguration = s => fingerprint({ retention: s.retention, learningSteps: s.learningSteps, relearningSteps: s.relearningSteps, dayStart: s.dayStart, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+const reviewConfiguration = s => fingerprint({ retention: s.retention, learningSteps: s.learningSteps, relearningSteps: s.relearningSteps, dayStart: s.dayStart, weights: s.weights ?? null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 const fail = (message) => { throw new Error(message); };
 function requiredText(value, label) { if (typeof value !== 'string' || !value.trim()) fail(`${label} must not be blank.`); return value; }
 function validateSettings(patch, old) {
-  const allowed = new Set(['retention', 'learningSteps', 'relearningSteps', 'dayStart', 'chunkBudget', 'modelOverride', 'thinkingOverride', 'fuzz', 'leechThreshold']);
+  const allowed = new Set(['retention', 'learningSteps', 'relearningSteps', 'dayStart', 'chunkBudget', 'modelOverride', 'thinkingOverride', 'fuzz', 'leechThreshold', 'weights']);
   for (const key of Object.keys(patch)) if (!allowed.has(key)) fail(`Unsupported setting: ${key}`);
   const s = { ...old, ...patch };
   if (s.thinkingOverride === null) delete s.thinkingOverride;
+  if (s.weights === null) { delete s.weights; delete s.optimizedAt; }
   if (!Number.isFinite(s.retention) || s.retention < .7 || s.retention > .99) fail('Desired retention must be between 70% and 99%.');
   for (const key of ['learningSteps', 'relearningSteps']) {
     if (!Array.isArray(s[key]) || !s[key].length || s[key].some((v, i, a) => !Number.isSafeInteger(v) || v < 1 || v >= 1440 || (i > 0 && v <= a[i - 1]))) fail('Use nonempty, increasing whole-minute steps shorter than one day.');
@@ -37,6 +74,7 @@ function validateSettings(patch, old) {
   if (s.thinkingOverride !== undefined && !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(s.thinkingOverride)) fail('Invalid thinking level.');
   if (s.fuzz !== undefined && typeof s.fuzz !== 'boolean') fail('Fuzz must be a boolean.');
   if (s.leechThreshold !== undefined && (!Number.isSafeInteger(s.leechThreshold) || s.leechThreshold < 2 || s.leechThreshold > 50)) fail('Leech threshold must be an integer from 2 to 50.');
+  if (s.weights !== undefined && (!Array.isArray(s.weights) || s.weights.length !== 21 || s.weights.some((v) => typeof v !== 'number' || !Number.isFinite(v) || v < 0) || s.weights[20] <= 0.01 || s.weights[20] > 0.95)) fail('FSRS-6 weights must be an array of 21 valid numbers.');
   return s;
 }
 function validateResult(result, context) {
@@ -612,6 +650,75 @@ function activate(ctx) {
       },
       remaining,
     };
+  });
+  register('optimize-parameters', ({ minReviews } = {}) => {
+    const s = store.get();
+    const result = optimizeParameters(s.reviews, {
+      dayStart: s.settings.dayStart,
+      ...(Number.isInteger(minReviews) ? { minReviews } : {}),
+    });
+    if (result.ok && result.improved) {
+      change(cur => {
+        cur.settings = { ...cur.settings, weights: result.weights, optimizedAt: Date.now() };
+      });
+    }
+    return { ...result, state: view() };
+  });
+  register('reset-parameters', () => {
+    change(cur => {
+      const next = { ...cur.settings };
+      delete next.weights;
+      delete next.optimizedAt;
+      cur.settings = next;
+    });
+    return { ok: true, state: view() };
+  });
+  register('grade-typed-recall', async ({ ticketId, typedAnswer }) => {
+    const answerText = requiredText(typedAnswer, 'Typed answer');
+    const now = Date.now();
+    const { c, s } = validTicket(ticketId, false, now);
+    if (typeof ctx.inference?.complete === 'function') {
+      try {
+        const resolved = await resolveModel(s.settings);
+        const prompt = [
+          'Grade a learner\'s typed flashcard recall against the canonical answer.',
+          'Judge semantic equivalence (accept equivalent phrasing, notation, or algebra), not literal string matching.',
+          'Respond with JSON only: {"verdict":"correct"|"partial"|"incorrect","suggestedRating":1|2|3|4,"feedback":"one concise sentence"}',
+          'Mapping: 1=Again (incorrect), 2=Hard (partial or major omission), 3=Good (correct), 4=Easy (complete and crisp).',
+          '',
+          `Question: ${c.question}`,
+          `Canonical answer: ${c.answer}`,
+          `Learner typed recall: ${answerText}`,
+        ].join('\n');
+        const msg = await ctx.inference.complete({
+          model: resolved.spec,
+          purpose: 'user',
+          context: {
+            systemPrompt: 'You are a concise, strict semantic flashcard recall grader. Output valid JSON only.',
+            messages: [{ role: 'user', content: prompt, timestamp: Date.now() }],
+          },
+          options: { temperature: 0, maxTokens: 220, timeoutMs: 15000 },
+          signal: ctx.signal,
+        });
+        const raw = Array.isArray(msg?.content)
+          ? msg.content.filter(b => b && b.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n').trim()
+          : '';
+        const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+        const match = cleaned.match(/\{[\s\S]*\}/);
+        if (match) {
+          const parsed = JSON.parse(match[0]);
+          const verdict = ['correct', 'partial', 'incorrect'].includes(parsed.verdict) ? parsed.verdict : null;
+          const suggestedRating = [1, 2, 3, 4].includes(parsed.suggestedRating) ? parsed.suggestedRating : null;
+          const feedback = typeof parsed.feedback === 'string' && parsed.feedback.trim() ? parsed.feedback.trim() : null;
+          if (verdict && suggestedRating && feedback) {
+            return { verdict, suggestedRating, feedback, source: 'ai' };
+          }
+        }
+      } catch {
+        // Fall back to deterministic semantic token matcher when inference is unconfigured/offline.
+      }
+    }
+    return heuristicGradeTypedRecall(answerText, c.answer);
   });
   register('reveal-review', ({ ticketId }) => {
     const now = Date.now();

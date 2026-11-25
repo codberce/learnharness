@@ -115,14 +115,30 @@ export function activate(ctx) {
       });
     } catch (error) { if (!signal.aborted) showError(message(error)); }
   }
-  function confirmFileGeneration(preflight, notices, signal, onStarted) {
+  function confirmFileGeneration(preflight, notices, signal, onStarted, filePayload = null) {
     const requestId = uuid();
     dialog('Generate flashcards', signal, ({ root, actions, signal: ds, run, close }) => {
       root.append(el('p', 'fc-muted fc-file-name', generationSummary(preflight.name, preflight.estimatedTokens)));
       for (const notice of notices) root.append(el('p', 'fc-muted', notice));
+      let importToGraph = null;
+      if (filePayload?.markdown) {
+        const label = el('label', 'fc-check');
+        importToGraph = el('input');
+        importToGraph.type = 'checkbox';
+        importToGraph.checked = false;
+        label.append(importToGraph, document.createTextNode('Also add concepts to Knowledge Graph'));
+        root.append(label);
+      }
       button(actions, 'Start', run(async () => {
         const state = await ctx.call('start-generation', { preflightId: preflight.id, requestId });
         if (ds.aborted) return;
+        if (importToGraph?.checked && filePayload?.markdown && typeof fetch === 'function') {
+          void fetch('/api/flashcards/bridge', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action: 'import-file-to-graph', name: filePayload.name, markdown: filePayload.markdown }),
+          }).catch(() => {});
+        }
         publish(state); close(); onStarted(state);
       }), ds, { variant: 'default' });
     });
@@ -281,7 +297,20 @@ export function activate(ctx) {
     deckPanel.append(deckToolbar, selectionActions, treeSlot);
     const dashboardSlot = el('div', 'fc-dashboard-slot');
     root.append(toolbar, fileStatus, error, batchArea, deckPanel, dashboardSlot); container.append(root);
-    const dashboard = mountDashboard({ container: dashboardSlot, signal });
+    const dashboard = mountDashboard({
+      container: dashboardSlot,
+      signal,
+      onOptimize: async () => {
+        const res = await ctx.call('optimize-parameters', {});
+        if (!signal.aborted && res?.state) publish(res.state);
+        return res;
+      },
+      onResetWeights: async () => {
+        const res = await ctx.call('reset-parameters', {});
+        if (!signal.aborted && res?.state) publish(res.state);
+        return res;
+      },
+    });
     tree = mountLibraryTree({ ctx, container: treeSlot, signal, button,
       onReview: scope => review.open(scope), onPreview: (p, cue, archive) => previewCue(p, cue, archive, signal),
       onEdit: (p, cue) => editCue(p, cue, signal), onDelete: (p, cue) => deleteCue(p, cue, signal),
@@ -316,7 +345,7 @@ export function activate(ctx) {
           const opened = await ctx.call('open-file-deck', { sourceId: preflight.existingSourceId });
           if (signal.aborted) return;
           publish(opened.state); revealDeck(opened.deckId);
-        } else confirmFileGeneration(preflight, converted.notices, signal, state => revealDeck(state.batch?.deckId));
+        } else confirmFileGeneration(preflight, converted.notices, signal, state => revealDeck(state.batch?.deckId), { name: converted.name, markdown: converted.markdown });
       } catch (cause) { if (!signal.aborted) showError(message(cause)); }
       finally { if (!signal.aborted) { filePreparing = false; fileStatus.textContent = ''; updateGenerationButtons(); } }
     }, { signal });
@@ -349,7 +378,7 @@ export function activate(ctx) {
       else if (cleanupMessage && error.textContent === cleanupMessage) { error.textContent = ''; cleanupMessage = null; }
       updateGenerationButtons(); renderBatch(state.batch); tree.update(state, search.value);
       hasPracticeCards = state.propositions.some(p => !p.archived && p.cues.some(c => !c.deleted)); updateSelection();
-      dashboard.update(state.statistics, state.summary);
+      dashboard.update(state.statistics, state.summary, state.settings);
     }, signal);
     return () => { view.abort(); review.dispose(); tree.dispose(); dashboard.dispose(); root.remove(); };
   }

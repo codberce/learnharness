@@ -123,36 +123,117 @@ function words(text: string): string[] {
 	return out;
 }
 
+/** Curated math/science conceptual synonym buckets so paraphrases without literal word overlap
+ *  still share dense semantic projection features. */
+const CONCEPT_GROUPS: readonly (readonly string[])[] = [
+	["inner", "dot", "scalar", "hilbert", "projection", "orthogonal", "perpendicular"],
+	["derivative", "differentiate", "gradient", "slope", "tangent", "jacobian", "rate"],
+	["integral", "antiderivative", "quadrature", "area", "riemann", "lebesgue"],
+	["entropy", "uncertainty", "surprise", "shannon", "information", "bits"],
+	["divergence", "kullback", "leibler", "relative", "cross"],
+	["eigenvalue", "eigenvector", "spectral", "diagonalize", "hermitian", "selfadjoint"],
+	["matrix", "operator", "linear", "transformation", "endomorphism"],
+	["fourier", "harmonic", "frequency", "spectrum", "sinusoid", "phasor", "parseval"],
+	["probability", "likelihood", "distribution", "bayes", "posterior", "prior"],
+	["converge", "convergence", "limit", "cauchy", "complete", "banach"],
+	["convex", "jensen", "concave", "epigraph", "subgradient"],
+	["force", "mass", "acceleration", "newton", "momentum", "impulse"],
+	["energy", "work", "conservation", "hamiltonian", "lagrangian"],
+	["electric", "charge", "gauss", "maxwell", "flux", "field"],
+];
+
+const CONCEPT_TAG = new Map<string, string>();
+CONCEPT_GROUPS.forEach((group, idx) => {
+	const tag = `__concept_${idx}`;
+	for (const term of group) CONCEPT_TAG.set(term, tag);
+});
+
+const SEMANTIC_DIM = 192;
+
+function fnv1a(str: string): number {
+	let h = 2166136261;
+	for (let i = 0; i < str.length; i++) {
+		h ^= str.charCodeAt(i);
+		h = Math.imul(h, 16777619) >>> 0;
+	}
+	return h;
+}
+
+/** Deterministic, zero-dependency dense semantic projection combining concept clusters,
+ *  word bigrams, and character 4-grams into a unit-normalized Float32Array. */
+export function semanticVector(text: string): Float32Array {
+	const vec = new Float32Array(SEMANTIC_DIM);
+	const toks = words(text);
+	const addFeature = (feat: string, weight: number) => {
+		const h = fnv1a(feat);
+		const idx = h % SEMANTIC_DIM;
+		const sign = (h & 0x80000000) === 0 ? 1 : -1;
+		vec[idx] = (vec[idx] ?? 0) + sign * weight;
+	};
+	for (let i = 0; i < toks.length; i++) {
+		const t = toks[i]!;
+		addFeature(`w:${t}`, 1.0);
+		const tag = CONCEPT_TAG.get(t);
+		if (tag) addFeature(tag, 2.2);
+		if (i + 1 < toks.length) addFeature(`bg:${t}_${toks[i + 1]}`, 0.75);
+		if (t.length >= 4) {
+			for (let j = 0; j <= t.length - 4; j++) {
+				addFeature(`c4:${t.slice(j, j + 4)}`, 0.35);
+			}
+		}
+	}
+	let norm = 0;
+	for (let i = 0; i < SEMANTIC_DIM; i++) norm += vec[i]! * vec[i]!;
+	if (norm > 0) {
+		const inv = 1 / Math.sqrt(norm);
+		for (let i = 0; i < SEMANTIC_DIM; i++) vec[i] = vec[i]! * inv;
+	}
+	return vec;
+}
+
+export function cosineSimilarity(a: ArrayLike<number>, b: ArrayLike<number>): number {
+	const n = Math.min(a.length, b.length);
+	let dot = 0;
+	let na = 0;
+	let nb = 0;
+	for (let i = 0; i < n; i++) {
+		const av = a[i] ?? 0;
+		const bv = b[i] ?? 0;
+		dot += av * bv;
+		na += av * av;
+		nb += bv * bv;
+	}
+	if (na <= 0 || nb <= 0) return 0;
+	return dot / Math.sqrt(na * nb);
+}
+
 interface TextIndex {
 	terms: Map<string, number>;
 	length: number;
+	vector: ArrayLike<number>;
 	alias?: string;
 }
 
-function indexText(text: string, alias?: string): TextIndex {
+function indexText(text: string, alias?: string, embed?: (t: string) => ArrayLike<number>): TextIndex {
 	const tokens = words(text);
 	const terms = new Map<string, number>();
 	for (const token of tokens) terms.set(token, (terms.get(token) ?? 0) + 1);
-	return { terms, length: tokens.length, alias };
+	return { terms, length: tokens.length, vector: embed ? embed(text) : semanticVector(text), alias };
 }
 
-/** One immutable, in-memory index per audit. Each canonical/alias phrasing is
- * scored separately so a node is not penalized for accumulating many aliases.
- * Document frequency counts NODES, not aliases; repeated phrasings cannot
- * inflate a term's frequency or produce duplicate candidates.
- *
- * BM25 uses the standard k1=1.2, b=0.75. Query words are a union (not an exact
- * phrase or an AND condition). Hints add vocabulary to the actual proposition;
- * they never replace it. There is no network, embedding model, persistent cache,
- * equivalence threshold, or cross-call "already seen" filtering.
- */
-export function createPropositionCandidateSearch(nodes: readonly GraphNode[]) {
+/** One immutable, in-memory hybrid index per audit (BM25 lexical + dense semantic cosine
+ *  fused via Reciprocal Rank Fusion). Supports optional external embedding vectors via `embed`. */
+export function createPropositionCandidateSearch(
+	nodes: readonly GraphNode[],
+	opts?: { embed?: (text: string) => ArrayLike<number> },
+) {
+	const embed = opts?.embed;
 	const indexed = nodes.map((node) => ({
 		node,
 		texts: [
-			indexText(`${node.name} ${node.statement}`),
+			indexText(`${node.name} ${node.statement}`, undefined, embed),
 			...[...new Set(node.aliases)].filter((alias) => alias !== node.statement)
-				.map((alias) => indexText(`${node.name} ${alias}`, alias)),
+				.map((alias) => indexText(`${node.name} ${alias}`, alias, embed)),
 		],
 	}));
 	const frequency = new Map<string, number>();
@@ -170,11 +251,16 @@ export function createPropositionCandidateSearch(nodes: readonly GraphNode[]) {
 	const averageLength = totalLength / textCount || 1;
 
 	return (proposition: CandidateProposition, hints: readonly string[] = []) => {
-		const query = new Set(words([proposition.name, proposition.statement, ...proposition.aliases, ...hints].join(" ")));
-		const hits: Array<{ node: GraphNode; score: number; matchedAlias?: string }> = [];
+		const rawQuery = [proposition.name, proposition.statement, ...proposition.aliases, ...hints].join(" ");
+		const query = new Set(words(rawQuery));
+		const queryVec = embed ? embed(rawQuery) : semanticVector(rawQuery);
+		const lexicalHits: Array<{ node: GraphNode; score: number; matchedAlias?: string }> = [];
+		const semanticHits: Array<{ node: GraphNode; score: number; matchedAlias?: string }> = [];
 		for (const { node, texts } of indexed) {
-			let bestScore = 0;
-			let matchedAlias: string | undefined;
+			let bestLex = 0;
+			let bestLexAlias: string | undefined;
+			let bestSem = 0;
+			let bestSemAlias: string | undefined;
 			for (const text of texts) {
 				let score = 0;
 				for (const term of query) {
@@ -184,16 +270,41 @@ export function createPropositionCandidateSearch(nodes: readonly GraphNode[]) {
 					const idf = Math.log(1 + (indexed.length - df + 0.5) / (df + 0.5));
 					score += idf * (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * text.length / averageLength));
 				}
-				if (score > bestScore) {
-					bestScore = score;
-					// An alias is useful evidence only when its own wording
-					// matched, rather than just the repeated canonical name.
-					matchedAlias = text.alias && words(text.alias).some((term) => query.has(term)) ? text.alias : undefined;
+				if (score > bestLex) {
+					bestLex = score;
+					bestLexAlias = text.alias && words(text.alias).some((term) => query.has(term)) ? text.alias : undefined;
+				}
+				const cos = cosineSimilarity(queryVec, text.vector);
+				if (cos > bestSem) {
+					bestSem = cos;
+					bestSemAlias = text.alias;
 				}
 			}
-			if (bestScore > 0) hits.push({ node, score: bestScore, matchedAlias });
+			if (bestLex > 0) lexicalHits.push({ node, score: bestLex, matchedAlias: bestLexAlias });
+			// Only admit pure-semantic matches when cosine similarity is strongly above random noise.
+			if (bestSem >= 0.34) semanticHits.push({ node, score: bestSem, matchedAlias: bestSemAlias });
 		}
-		return hits.sort((a, b) => b.score - a.score || (a.node.id < b.node.id ? -1 : a.node.id > b.node.id ? 1 : 0));
+		lexicalHits.sort((a, b) => b.score - a.score || (a.node.id < b.node.id ? -1 : a.node.id > b.node.id ? 1 : 0));
+		semanticHits.sort((a, b) => b.score - a.score || (a.node.id < b.node.id ? -1 : a.node.id > b.node.id ? 1 : 0));
+
+		const fused = new Map<string, { node: GraphNode; score: number; matchedAlias?: string }>();
+		lexicalHits.forEach((hit, rank) => {
+			const rrf = 1 / (60 + rank + 1) + hit.score * 0.001;
+			fused.set(hit.node.id, { node: hit.node, score: rrf, matchedAlias: hit.matchedAlias });
+		});
+		semanticHits.forEach((hit, rank) => {
+			const semRrf = 0.65 / (60 + rank + 1) + hit.score * 0.0005;
+			const existing = fused.get(hit.node.id);
+			if (existing) {
+				existing.score += semRrf;
+				if (!existing.matchedAlias && hit.matchedAlias) existing.matchedAlias = hit.matchedAlias;
+			} else {
+				fused.set(hit.node.id, { node: hit.node, score: semRrf, matchedAlias: hit.matchedAlias });
+			}
+		});
+		return [...fused.values()].sort(
+			(a, b) => b.score - a.score || (a.node.id < b.node.id ? -1 : a.node.id > b.node.id ? 1 : 0),
+		);
 	};
 }
 
