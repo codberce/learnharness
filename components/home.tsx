@@ -228,8 +228,8 @@ export function Home({
 			    bottom edge). Matches chat.tsx's DOCK geometry (max-w-[46rem]
 			    px-4) so nothing shifts when a session starts (owner). */}
 			{homeView !== "dashboard" && (
-			<div className="pointer-events-none absolute inset-x-0 bottom-0 pb-16 md:pb-5">
-				<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-4">
+			<div className="pointer-events-none absolute inset-x-0 bottom-0 pb-[4.5rem] md:pb-5">
+				<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-2.5 sm:px-4">
 					{/* The pick bar (owner vision, 2026-10-04): the chain
 					    table's selection is PERSISTENT — picked
 					    propositions show here as a count + Clear in EITHER
@@ -324,7 +324,7 @@ export function Home({
 						dictationSlot={<DictationBar dictation={dictation} />}
 						turns={[] as TurnUsage[]}
 						leadingSlot={
-							<div className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">
+							<div className="flex shrink-0 items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">
 								{(["teach", "practice", "teachback"] as const).map((m) => (
 									<button
 										key={m}
@@ -332,7 +332,7 @@ export function Home({
 										data-testid={`home-mode-${m}`}
 										onClick={() => setMode(m)}
 										className={
-											"flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors " +
+											"flex shrink-0 whitespace-nowrap items-center gap-1 rounded-sm px-1.5 sm:px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors " +
 											(mode === m
 												? "bg-accent text-foreground"
 												: "text-muted-foreground hover:text-foreground")

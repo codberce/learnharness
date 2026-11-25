@@ -307,7 +307,7 @@ export function StudyDashboard({
 								disabled={startingQueue || queue.length === 0}
 								onClick={() => void startAdaptivePractice()}
 								data-testid="dashboard-start-daily-queue"
-								className="flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+								className="flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
 							>
 								{startingQueue ? <Loader2Icon className="size-3 animate-spin" /> : <ArrowRightIcon className="size-3" />}
 								Practice all

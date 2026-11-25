@@ -119,4 +119,23 @@
 .fc-root .fc-model-settings { display: grid; gap: 16px; margin-top: 18px; }
 .fc-root .fc-model-overrides { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; }
 .fc-root .fc-model-row, .fc-root .fc-thinking-row { display: inline-flex; }
-@media (max-width: 600px) { .fc-library { padding: 10px; } .fc-root.fc-review-surface { padding: 40px 12px 24px; } .fc-root .fc-review-card { padding: 20px; } }
+@media (max-width: 767px) {
+	.fc-library { padding: 12px 12px 84px; }
+	.fc-root .fc-deck-toolbar { flex-wrap: wrap; padding: 10px; }
+	.fc-root .fc-deck-toolbar .fc-search { flex: 1 1 180px; }
+	.fc-root .fc-selection-actions { padding: 0 10px 8px; gap: 6px 10px; }
+	.fc-root .fc-tree-viewport { -webkit-overflow-scrolling: touch; }
+	.fc-root .fc-tree-inner { min-width: 34rem; }
+	.fc-root .fc-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+	.fc-root .fc-chart { padding: 12px; }
+	.fc-root.fc-review-surface { padding: 16px 12px 88px; }
+	.fc-root .fc-review-card { min-height: 0; padding: 20px 16px; }
+	.fc-root .fc-review-card > .fc-markdown { font-size: 16px; }
+	.fc-root .fc-leech-banner { flex-direction: column; align-items: stretch; gap: 8px; }
+	.fc-root .fc-review-footer { width: 100%; }
+	.fc-root .fc-review-footer .fc-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+	.fc-root .fc-review-footer .fc-actions:has(> :only-child) { display: flex; justify-content: center; }
+	.fc-root .fc-rating { width: 100%; }
+	.fc-root .fc-rating .fc-button { width: 100%; justify-content: center; }
+	.fc-root .fc-review-bottom { flex-wrap: wrap; justify-content: space-between; gap: 8px; text-align: left; }
+}

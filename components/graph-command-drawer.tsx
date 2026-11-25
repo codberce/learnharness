@@ -121,10 +121,10 @@ export function GraphCommandToolbar({
 	return (
 		<div
 			data-testid="graph-command-toolbar"
-			className="lh-no-drag absolute top-14 left-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-col gap-1.5"
+			className="lh-no-drag absolute top-14 left-2 right-2 sm:left-3 sm:right-auto z-10 flex max-w-[calc(100%-1rem)] sm:max-w-[calc(100%-1.5rem)] flex-col gap-1"
 		>
-			<div className="flex flex-wrap items-center gap-1.5 rounded-xl border bg-card/90 p-1 shadow-lg backdrop-blur">
-				<div className="flex items-center gap-0.5" role="tablist" aria-label="Graph visual lens">
+			<div className="flex flex-nowrap items-center gap-1 sm:gap-1.5 overflow-x-auto rounded-xl border bg-card/90 p-1 shadow-lg backdrop-blur [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+				<div className="flex shrink-0 items-center gap-0.5" role="tablist" aria-label="Graph visual lens">
 					{GRAPH_LENSES.map((item) => {
 						const active = item.id === lens;
 						return (
@@ -135,7 +135,7 @@ export function GraphCommandToolbar({
 								aria-selected={active}
 								data-testid={`graph-lens-${item.id}`}
 								onClick={() => onLensChange(item.id)}
-								className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+								className={`shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
 									active
 										? "bg-primary text-primary-foreground shadow-xs"
 										: "text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -146,13 +146,13 @@ export function GraphCommandToolbar({
 						);
 					})}
 				</div>
-				<span aria-hidden="true" className="h-4 w-px bg-border/70" />
+				<span aria-hidden="true" className="h-4 w-px shrink-0 bg-border/70" />
 				<button
 					type="button"
 					data-testid="graph-fit-view"
 					onClick={onFitView}
 					title="Fit entire graph in view"
-					className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					className="flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 				>
 					<CrosshairIcon className="size-3.5" />
 					<span className="hidden sm:inline">Fit</span>
@@ -162,7 +162,7 @@ export function GraphCommandToolbar({
 					data-testid="graph-open-bridges"
 					onClick={onOpenBridges}
 					title="Discover cross-session logical links"
-					className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					className="flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 				>
 					<SparklesIcon className="size-3.5 text-warning" />
 					<span className="hidden sm:inline">Bridges</span>
@@ -246,7 +246,7 @@ export function LassoSelectionBar({
 	return (
 		<div
 			data-testid="graph-lasso-bar"
-			className="lh-no-drag absolute bottom-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border bg-card/95 px-3 py-1.5 text-xs shadow-xl backdrop-blur"
+			className="lh-no-drag absolute bottom-[4.5rem] md:bottom-16 left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-full border bg-card/95 px-3 py-1.5 text-xs shadow-xl backdrop-blur"
 		>
 			<span className="font-medium tabular-nums">{picked.length} selected</span>
 			<button
