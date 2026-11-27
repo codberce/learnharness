@@ -2463,6 +2463,7 @@ export function Chat({
 							nextProblem={nextReady}
 							onNext={sendNext}
 							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
+							allowRemoteUpload
 						/>
 					}
 					onSubmitAnswer={(output) => {

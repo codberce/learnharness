@@ -2,7 +2,7 @@
 
 import { cloneElement, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { PaperclipIcon } from "lucide-react";
+import { Loader2Icon, PaperclipIcon } from "lucide-react";
 import { directoryReferencePath, quoteFilePath } from "@/src/core";
 import { Hint } from "@/components/ui/hint";
 import { INSERT_FILE_PATHS_EVENT } from "@/components/path-input";
@@ -81,17 +81,69 @@ function AttachmentPopup({ anchorRef, rootRef, open, close, children }: {
  * folder choice returns the directory itself, including an empty directory.
  * aria-disabled, not disabled, so the tooltip still shows.
  */
-export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HTMLDivElement | null> }) {
+export function AttachFilesButton({
+	editorRef,
+	allowRemoteUpload = false,
+}: {
+	editorRef: React.RefObject<HTMLDivElement | null>;
+	/** When true, browser and mobile-remote clients can upload any number of
+	 *  files directly to the PC via `/api/attachments/upload` and receive
+	 *  native file-path chips. Defaults false for desktop-only contract tests. */
+	allowRemoteUpload?: boolean;
+}) {
 	const controller = useOptionalInteractionLayers();
 	const pickerRef = useRef<HTMLInputElement>(null);
 	const desktop = useDesktopPaths();
+	const canAttach = desktop || allowRemoteUpload;
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const popupRef = useRef<HTMLDivElement>(null);
 	const choosingFolder = useRef(false);
 	const [open, setOpen] = useState(false);
+	const [uploading, setUploading] = useState(false);
 	const [notice, setNotice] = useState("");
 	const [placement, setPlacement] = useState<ReturnType<typeof attachmentPopupPlacement> | null>(null);
 	const positioned = placement !== null;
+
+	const uploadRemoteFiles = async (files: File[]) => {
+		if (!files.length) return;
+		setUploading(true);
+		setNotice("");
+		const uploadedPaths: string[] = [];
+		const failed: string[] = [];
+		let cursor = 0;
+		const workerCount = Math.min(3, files.length);
+		try {
+			await Promise.all(
+				Array.from({ length: workerCount }, async () => {
+					while (cursor < files.length) {
+						const idx = cursor++;
+						const file = files[idx]!;
+						try {
+							const form = new FormData();
+							form.append("file", file);
+							const res = await fetch("/api/attachments/upload", { method: "POST", body: form });
+							const data = (await res.json().catch(() => ({}))) as { paths?: string[]; error?: string };
+							if (!res.ok || !Array.isArray(data.paths) || data.paths.length === 0) {
+								failed.push(`${file.name}: ${data.error || `HTTP ${res.status}`}`);
+							} else {
+								uploadedPaths.push(...data.paths);
+							}
+						} catch {
+							failed.push(`${file.name}: Upload failed`);
+						}
+					}
+				}),
+			);
+			if (uploadedPaths.length > 0) {
+				editorRef.current?.dispatchEvent(new CustomEvent(INSERT_FILE_PATHS_EVENT, { detail: uploadedPaths }));
+			}
+			if (failed.length > 0) {
+				setNotice(failed.slice(0, 2).join(" · ") + (failed.length > 2 ? ` (+${failed.length - 2} more)` : ""));
+			}
+		} finally {
+			setUploading(false);
+		}
+	};
 	// Like MenuShell, portal to body with viewport-capped, reanchored placement.
 	// The production chat/new-session docks deliberately clip their children.
 	// Keep notice focus passive; only the choice menu takes keyboard focus.
@@ -150,25 +202,40 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 				hidden
 				data-testid="attach-files-input"
 				onChange={(e) => {
-					const resolve = window.lh?.getPathForFile;
-					const { paths } = resolve ? pathsForFiles(Array.from(e.currentTarget.files ?? []), resolve) : { paths: [] };
-					if (paths.length > 0) editorRef.current?.dispatchEvent(new CustomEvent(INSERT_FILE_PATHS_EVENT, { detail: paths }));
+					const picked = Array.from(e.currentTarget.files ?? []);
 					e.currentTarget.value = ""; // allow re-picking the same file
+					if (picked.length === 0) return;
+					const resolve = window.lh?.getPathForFile;
+					if (resolve) {
+						const { paths } = pathsForFiles(picked, resolve);
+						if (paths.length > 0) editorRef.current?.dispatchEvent(new CustomEvent(INSERT_FILE_PATHS_EVENT, { detail: paths }));
+					} else if (allowRemoteUpload) {
+						void uploadRemoteFiles(picked);
+					}
 				}}
 			/>
-			<Hint label={desktop ? "Attach files or a folder" : BROWSER_NOTICE}>
+			<Hint label={desktop ? "Attach files or a folder" : allowRemoteUpload ? "Upload files (any number)" : BROWSER_NOTICE}>
 				<button
 					ref={buttonRef}
 					type="button"
-					aria-label="Attach files"
-					aria-disabled={!desktop}
-					aria-haspopup="menu"
-					aria-expanded={open}
+					aria-label={uploading ? "Uploading files…" : "Attach files"}
+					aria-disabled={!canAttach || uploading}
+					aria-haspopup={desktop ? "menu" : undefined}
+					aria-expanded={desktop ? open : undefined}
 					data-testid="attach-files"
-					onClick={() => { if (desktop) { setNotice(""); setOpen(!open); } }}
+					onClick={() => {
+						if (uploading) return;
+						if (desktop) {
+							setNotice("");
+							setOpen(!open);
+						} else if (allowRemoteUpload) {
+							setNotice("");
+							pickerRef.current?.click();
+						}
+					}}
 					className="flex size-10 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground"
 				>
-					<PaperclipIcon className="size-4" />
+					{uploading ? <Loader2Icon className="size-4 animate-spin" /> : <PaperclipIcon className="size-4" />}
 				</button>
 			</Hint>
 			{(open || notice) && <AttachmentPopup anchorRef={buttonRef} rootRef={popupRef} open={open} close={() => setOpen(false)}><div ref={popupRef} role={open ? "menu" : "status"}

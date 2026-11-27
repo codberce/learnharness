@@ -213,6 +213,7 @@ export function DraftShell({
 										// started yet, so the composer must not read like one is in
 										// flight.
 										placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+										allowRemoteUpload
 									/>
 								</div>
 								<StatsBar

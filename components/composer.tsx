@@ -64,6 +64,7 @@ export function ChatSessionComposer({
 	capturedImages = [],
 	onCaptureImage,
 	onRemoveImage,
+	allowRemoteUpload = false,
 }: {
 	busy: boolean;
 	value: string;
@@ -83,6 +84,7 @@ export function ChatSessionComposer({
 	capturedImages?: ReadonlyArray<{ type: "image"; data: string; mimeType: string }>;
 	onCaptureImage?: (image: { type: "image"; data: string; mimeType: string }) => void;
 	onRemoveImage?: (index: number) => void;
+	allowRemoteUpload?: boolean;
 }) {
 	const [draft, setDraft] = useState(value);
 	useLayoutEffect(() => { setDraft(value); }, [revision, value]);
@@ -109,6 +111,7 @@ export function ChatSessionComposer({
 			capturedImages={capturedImages}
 			onCaptureImage={onCaptureImage}
 			onRemoveImage={onRemoveImage}
+			allowRemoteUpload={allowRemoteUpload}
 		/>
 	);
 }
@@ -131,6 +134,7 @@ export function Composer({
 	capturedImages = [],
 	onCaptureImage,
 	onRemoveImage,
+	allowRemoteUpload = false,
 }: {
 	busy: boolean;
 	value: string;
@@ -162,6 +166,7 @@ export function Composer({
 	capturedImages?: ReadonlyArray<{ type: "image"; data: string; mimeType: string }>;
 	onCaptureImage?: (image: { type: "image"; data: string; mimeType: string }) => void;
 	onRemoveImage?: (index: number) => void;
+	allowRemoteUpload?: boolean;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const act = () => {
@@ -316,7 +321,7 @@ export function Composer({
 					</button>
 				</>
 			)}
-			<AttachFilesButton editorRef={editorRef} />
+			<AttachFilesButton editorRef={editorRef} allowRemoteUpload={allowRemoteUpload} />
 			{/* The button follows the text (owner report 2026-10-03): while
 				 a turn runs WITH text typed it stays the SEND affordance
 				 (click = steer — steering must be clickable, not Enter-only);

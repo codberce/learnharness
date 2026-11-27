@@ -76,3 +76,4 @@ export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
 export { refreshGeminiSearchStatus } from "./gemini-search.ts";
 export { getEpistemicSnapshot, readFlashcardSchedules, creditFlashcardsFromPractice, mintFlashcardCue } from "./epistemic-state.ts";
+export { saveUploadedAttachment, MAX_UPLOADED_ATTACHMENT_BYTES } from "./attachments.ts";
