@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
+	ArchiveIcon,
 	BookOpenIcon,
 	DumbbellIcon,
 	FileDownIcon,
@@ -15,6 +16,8 @@ import {
 	PlusIcon,
 	SearchIcon,
 	SettingsIcon,
+	SparklesIcon,
+	TimerIcon,
 	WaypointsIcon,
 } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
@@ -259,6 +262,21 @@ export function CommandPalette() {
 						void downloadCompiledNotes(activeChatId);
 					},
 				},
+				...(flashcardsEnabled
+					? [
+							{
+								id: "action:suggest-cards",
+								group: "Actions" as const,
+								title: "Suggest flashcards from session",
+								subtitle: "Draft Q/A cards from extracted concepts, checks, and definitions",
+								icon: <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" />,
+								run: () => {
+									close();
+									window.dispatchEvent(new CustomEvent("lh:open-suggest-cards"));
+								},
+							},
+						]
+					: []),
 				{
 					id: "action:branch-session",
 					group: "Actions",
@@ -336,6 +354,54 @@ export function CommandPalette() {
 				run: () => {
 					close();
 					router.push("/?view=dashboard");
+				},
+			},
+			{
+				id: "action:export-vault",
+				group: "Actions",
+				title: "Export Obsidian vault (.zip)",
+				subtitle: "Download all propositions linked with [[wikilinks]]",
+				icon: <ArchiveIcon className="size-3.5 shrink-0 text-muted-foreground" />,
+				run: () => {
+					close();
+					const a = document.createElement("a");
+					a.href = "/api/graph/export-vault";
+					a.download = "learnharness-vault.zip";
+					document.body.appendChild(a);
+					a.click();
+					a.remove();
+				},
+			},
+			{
+				id: "action:focus-25",
+				group: "Actions",
+				title: "Start focus timer · 25 min",
+				subtitle: "Quiet countdown in sidebar footer with gentle chime",
+				icon: <TimerIcon className="size-3.5 shrink-0 text-muted-foreground" />,
+				run: () => {
+					close();
+					window.dispatchEvent(new CustomEvent("lh:focus-timer-start", { detail: { minutes: 25 } }));
+				},
+			},
+			{
+				id: "action:focus-45",
+				group: "Actions",
+				title: "Start focus timer · 45 min",
+				subtitle: "Deep study block countdown in sidebar footer",
+				icon: <TimerIcon className="size-3.5 shrink-0 text-muted-foreground" />,
+				run: () => {
+					close();
+					window.dispatchEvent(new CustomEvent("lh:focus-timer-start", { detail: { minutes: 45 } }));
+				},
+			},
+			{
+				id: "action:focus-stop",
+				group: "Actions",
+				title: "Stop focus timer",
+				icon: <TimerIcon className="size-3.5 shrink-0 text-muted-foreground" />,
+				run: () => {
+					close();
+					window.dispatchEvent(new CustomEvent("lh:focus-timer-stop"));
 				},
 			},
 			{

@@ -114,3 +114,5 @@ export * from "./epistemic-state.ts";
 export * from "./calibration.ts";
 export * from "./derivation.ts";
 export * from "./textbook-compiler.ts";
+export * from "./card-suggestions.ts";
+export * from "./vault-export.ts";

@@ -74,6 +74,7 @@ import { ArrowRightIcon, DumbbellIcon, EllipsisIcon, GraduationCapIcon, LayersIc
 import { MenuShell } from "@/components/menu-shell";
 import { TranscriptOutline } from "@/components/transcript-outline";
 import { MakeFlashcardPopover, type MakeFlashcardDraft } from "@/components/make-flashcard-popover";
+import { SuggestCardsDialog } from "@/components/suggest-cards-dialog";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -326,6 +327,12 @@ export function Chat({
 		[pluginsSnapshot.plugins],
 	);
 	const [makeCardDraft, setMakeCardDraft] = useState<MakeFlashcardDraft | null>(null);
+	const [suggestCardsOpen, setSuggestCardsOpen] = useState(false);
+	useEffect(() => {
+		const onOpenSuggest = () => setSuggestCardsOpen(true);
+		window.addEventListener("lh:open-suggest-cards", onOpenSuggest);
+		return () => window.removeEventListener("lh:open-suggest-cards", onOpenSuggest);
+	}, []);
 	const [, submissionChanged] = useState(0);
 	const [preparationError, setPreparationError] = useState<string>();
 	const [submissionRunner] = useState(() => new PluginSubmissionRunner(() => submissionChanged(n => n + 1)));
@@ -1968,6 +1975,20 @@ export function Chat({
 							>
 								Compile textbook notes…
 							</button>
+							{flashcardsEnabled && (
+								<button
+									type="button"
+									role="menuitem"
+									data-testid="session-menu-suggest-cards"
+									onClick={() => {
+										setSessionMenuOpen(false);
+										setSuggestCardsOpen(true);
+									}}
+									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+								>
+									Suggest flashcards…
+								</button>
+							)}
 							<button
 								type="button"
 								role="menuitem"
@@ -2531,6 +2552,12 @@ export function Chat({
 				)}
 				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
 				{makeCardDraft && <MakeFlashcardPopover draft={makeCardDraft} onClose={() => setMakeCardDraft(null)} />}
+				<SuggestCardsDialog
+					open={suggestCardsOpen}
+					chatId={chatId}
+					sessionTitle={titleText}
+					onClose={() => setSuggestCardsOpen(false)}
+				/>
 				{citationEdit && (
 					<CitationCommentPopover
 						key={`${citationEdit.start}:${citationEdit.link}`}

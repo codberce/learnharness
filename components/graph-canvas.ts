@@ -1031,7 +1031,7 @@ export class GraphCanvasRenderer {
 		// the bottom floating composer so no node sits behind UI controls.
 		const sidePad = Math.min(56, w * 0.08);
 		const topPad = Math.min(80, h * 0.12);
-		const bottomPad = Math.min(168, h * 0.24);
+		const bottomPad = w < 768 ? Math.min(220, h * 0.28) : Math.min(168, h * 0.24);
 		const usableW = Math.max(40, w - 2 * sidePad);
 		const usableH = Math.max(40, h - topPad - bottomPad);
 		const inner = fitTransform(this.worldBBox, usableW, usableH, 0);

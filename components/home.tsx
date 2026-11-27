@@ -210,6 +210,16 @@ export function Home({
 						chainSelectOpen={chainSelectOpen}
 						practiceSelection={pickedIds}
 						onPracticeSelectionChange={setPracticeProps}
+						onPracticePropositions={(nodes, focusName) => {
+							setPracticeProps(nodes);
+							setMode("practice");
+							if (!topicRef.current.trim() && focusName) {
+								const nextTopic = `Practice ${focusName}`;
+								topicRef.current = nextTopic;
+								setTopic(nextTopic);
+							}
+							requestAnimationFrame(() => topicInputRef.current?.focus());
+						}}
 						onChainSelectClose={() => setChainSelectOpen(false)}
 					/>
 				) : (
@@ -228,8 +238,8 @@ export function Home({
 			    bottom edge). Matches chat.tsx's DOCK geometry (max-w-[46rem]
 			    px-4) so nothing shifts when a session starts (owner). */}
 			{homeView !== "dashboard" && (
-			<div className="pointer-events-none absolute inset-x-0 bottom-0 pb-[4.5rem] md:pb-5">
-				<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-2.5 sm:px-4">
+			<div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background/80 to-transparent pt-6 pb-[calc(5.1rem+env(safe-area-inset-bottom))] md:bg-none md:pt-0 md:pb-5">
+				<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-3 sm:px-4">
 					{/* The pick bar (owner vision, 2026-10-04): the chain
 					    table's selection is PERSISTENT — picked
 					    propositions show here as a count + Clear in EITHER

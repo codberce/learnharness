@@ -71,7 +71,10 @@ import { useSourceDirectory } from "@/components/source-directory";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider } from "@/components/settings/controls";
-import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { DownloadIcon, DumbbellIcon, FileTextIcon, GitBranchIcon, LayersIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { GraphLineageDrawer } from "@/components/graph-lineage-drawer";
+import { MakeFlashcardPopover, type MakeFlashcardDraft } from "@/components/make-flashcard-popover";
+import { usePlugins } from "@/components/plugins";
 import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type EpistemicSnapshot, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
@@ -841,6 +844,16 @@ function GraphSettingsControl({
 							/>
 							</>)}
 						</div>
+						<div className="mt-3 border-t border-border/60 pt-2">
+							<a
+								href="/api/graph/export-vault"
+								download="learnharness-vault.zip"
+								className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<DownloadIcon className="size-3 shrink-0" />
+								<span>Export Obsidian vault (.zip)</span>
+							</a>
+						</div>
 					</div>
 				</div>
 			)}
@@ -998,6 +1011,7 @@ export function GraphView({
 	chainSelectOpen = false,
 	practiceSelection,
 	onPracticeSelectionChange,
+	onPracticePropositions,
 	onChainSelectClose,
 	folderFilterSlot,
 }: {
@@ -1012,15 +1026,23 @@ export function GraphView({
 	chainSelectOpen?: boolean;
 	practiceSelection?: ReadonlySet<string>;
 	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
+	onPracticePropositions?: (nodes: { id: string; name: string; statement: string }[], focusName?: string) => void;
 	onChainSelectClose?: () => void;
 }) {
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const interactions = useInteractionLayers();
+	const { snapshot: pluginsSnapshot } = usePlugins();
+	const flashcardsEnabled = useMemo(
+		() => pluginsSnapshot.plugins.some((p) => p.info.id === "flashcards" && p.info.enabled && p.phase === "active"),
+		[pluginsSnapshot.plugins],
+	);
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
 	const cardRef = useRef<HTMLDivElement | null>(null);
 	const { resolvedMode, colors } = useAppearance();
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const [selected, setSelected] = useState<Selection | null>(null);
+	const [lineageNodeId, setLineageNodeId] = useState<string | null>(null);
+	const [makeCardDraft, setMakeCardDraft] = useState<MakeFlashcardDraft | null>(null);
 	// The latest snapshot for the renderer's click callbacks (they are
 	// constructed once, so they read through this ref, never a closure).
 	const snapshotRef = useRef<GraphSnapshot | null>(null);
@@ -1691,6 +1713,17 @@ export function GraphView({
 				>
 					<button
 						type="button"
+						data-testid="ctx-node-lineage"
+						onClick={() => {
+							setLineageNodeId(ctxNode.id);
+							setCtxNode(null);
+						}}
+						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+					>
+						Trace lineage…
+					</button>
+					<button
+						type="button"
 						data-testid="ctx-node-delete"
 						onClick={() => {
 							setDeletingNode({ id: ctxNode.id, name: ctxNode.name });
@@ -1788,13 +1821,6 @@ export function GraphView({
 
 			<NotesImportErrors errors={notesImport.errors} />
 			<NotesImportNotices notices={notesImport.notices} />
-			{/* Top-right tail (owner, 2026-09-20): the pipeline cost number —
-			    just a number, hover-highlighted, dropdown breakdown — then
-			    the running-pipeline pills under it. Lives BELOW the actions
-			    row so narrow windows can never push it over the composer
-			    the way the old bottom-left stack did; the whole top-right
-			    cluster is one column, right-aligned. */}
-			{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} />}
 			{pipelineRuns.map((run) => (
 				<div
 					key={run.id}
@@ -1850,8 +1876,96 @@ export function GraphView({
 					) : (
 						<div className="mt-3 text-xs text-muted-foreground">No sessions recorded.</div>
 					)}
+					<div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2.5">
+						{onPracticePropositions && (
+							<button
+								type="button"
+								data-testid="node-card-practice"
+								onClick={() => {
+									const node = selected.node;
+									const edges = snapshot?.logicalEdges ?? snapshot?.edges ?? [];
+									const byId = new Map((snapshot?.nodes ?? []).map((n) => [n.id, n]));
+									const prereqIds = edges.filter((e) => e.to === node.id).map((e) => e.from);
+									const picks = [node.id, ...prereqIds]
+										.map((id) => byId.get(id))
+										.filter((n): n is GraphNode => Boolean(n))
+										.map((n) => ({ id: n.id, name: n.name, statement: n.statement }));
+									setSelected(null);
+									onPracticePropositions(picks, node.name);
+								}}
+								className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<DumbbellIcon className="size-3" />
+								<span>Practice</span>
+							</button>
+						)}
+						<button
+							type="button"
+							data-testid="node-card-lineage"
+							onClick={() => {
+								const id = selected.node.id;
+								setSelected(null);
+								setLineageNodeId(id);
+							}}
+							className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						>
+							<GitBranchIcon className="size-3" />
+							<span>Lineage</span>
+						</button>
+						{flashcardsEnabled && (
+							<button
+								type="button"
+								data-testid="node-card-add-card"
+								onClick={() => {
+									const node = selected.node;
+									const rect = cardRef.current?.getBoundingClientRect();
+									setSelected(null);
+									setMakeCardDraft({
+										selectedText: node.statement,
+										sessionTitle: node.name,
+										anchor: {
+											x: rect ? rect.left + rect.width / 2 : window.innerWidth / 2,
+											y: rect ? rect.top + 24 : window.innerHeight / 3,
+										},
+									});
+								}}
+								className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<LayersIcon className="size-3" />
+								<span>Add card</span>
+							</button>
+						)}
+					</div>
 				</div>
 			)}
+			<GraphLineageDrawer
+				nodeId={lineageNodeId}
+				snapshot={snapshot}
+				onClose={() => setLineageNodeId(null)}
+				onFocusNode={(id) => {
+					const node = snapshot?.nodes.find((n) => n.id === id);
+					if (!node) return;
+					const anchor = rendererRef.current?.focusNode(node.id);
+					if (anchor) {
+						setSelected({
+							node,
+							sourceIds: snapshot?.nodeSessions[node.id] ?? [],
+							anchor,
+						});
+					}
+				}}
+				onPracticeChain={(ids) => {
+					if (!onPracticePropositions || !snapshot) return;
+					const byId = new Map(snapshot.nodes.map((n) => [n.id, n]));
+					const picks = ids
+						.map((id) => byId.get(id))
+						.filter((n): n is GraphNode => Boolean(n))
+						.map((n) => ({ id: n.id, name: n.name, statement: n.statement }));
+					const focusName = byId.get(ids.at(-1) ?? "")?.name;
+					if (picks.length > 0) onPracticePropositions(picks, focusName);
+				}}
+			/>
+			{makeCardDraft && <MakeFlashcardPopover draft={makeCardDraft} onClose={() => setMakeCardDraft(null)} />}
 			{/* The chain table overlay (chains-overlay plan, 2026-09-29):
 			    ABSOLUTE INSIDE the graph area (the session-overlay idiom —
 			    never a body portal) so the app chrome stays sharp and

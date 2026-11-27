@@ -173,7 +173,6 @@ export function MinimalHome({
 				</div>
 				<NotesImportErrors errors={notesImport.errors} />
 				<NotesImportNotices notices={notesImport.notices} />
-				{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} />}
 			</div>
 
 			{/* The chain table — the STANDARD overlay, unchanged, behind its

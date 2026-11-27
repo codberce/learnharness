@@ -38,9 +38,60 @@ function lifetime(...parents) {
   return controller;
 }
 
+const PENDING_RATINGS_KEY = "lh:flashcards-pending-ratings.v1";
+function readPendingRatings() {
+  try {
+    const raw = window.localStorage.getItem(PENDING_RATINGS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(item => item && typeof item.ticketId === "string" && typeof item.rating === "number" && typeof item.requestId === "string") : [];
+  } catch { return []; }
+}
+function writePendingRatings(list) {
+  try {
+    if (!list.length) window.localStorage.removeItem(PENDING_RATINGS_KEY);
+    else window.localStorage.setItem(PENDING_RATINGS_KEY, JSON.stringify(list));
+  } catch {}
+}
+function isLikelyNetworkError(cause) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  const text = message(cause).toLowerCase();
+  return text.includes("failed to fetch") || text.includes("network") || text.includes("load failed") || text.includes("aborted") || text.includes("offline");
+}
+
 export function createReviewController({ ctx, signal, button, markdown, onRated }) {
   const owner = lifetime(signal, ctx.signal);
   let active = null;
+  let flushing = null;
+  const flushPendingRatings = async () => {
+    if (flushing || owner.signal.aborted) return flushing;
+    const queue = readPendingRatings();
+    if (!queue.length) return 0;
+    flushing = (async () => {
+      const remaining = [];
+      let synced = 0;
+      for (const item of queue) {
+        try {
+          await ctx.call("rate-review", item);
+          synced++;
+        } catch (cause) {
+          if (isLikelyNetworkError(cause)) remaining.push(item);
+          // Non-network rejection (e.g. expired ticket) drops cleanly rather than looping forever.
+        }
+      }
+      writePendingRatings(remaining);
+      if (synced > 0) {
+        try { void Promise.resolve(onRated?.()).catch(() => {}); } catch {}
+      }
+      return synced;
+    })().finally(() => { flushing = null; });
+    return flushing;
+  };
+  if (typeof window !== "undefined") {
+    const onOnline = () => { void flushPendingRatings(); };
+    window.addEventListener("online", onOnline);
+    owner.signal.addEventListener("abort", () => window.removeEventListener("online", onOnline), { once: true });
+  }
   const dispose = () => { owner.abort(); active?.close(); };
   owner.signal.addEventListener("abort", () => active?.close(), { once: true });
 
@@ -208,6 +259,8 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         const pending = reset();
         footer.append(el("p", "fc-review-meta", "Loading next card…"));
         try {
+          await flushPendingRatings();
+          if (pending.aborted) return;
           const result = await ctx.call("next-review", scope);
           if (pending.aborted) return;
           const cs = reset();
@@ -275,6 +328,16 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                   lastReviewId = graded?.reviewId ?? null;
                   accepted = true;
                 } catch (cause) {
+                  if (isLikelyNetworkError(cause)) {
+                    const existing = readPendingRatings();
+                    const reqId = requests.get(rating);
+                    if (!existing.some(item => item.requestId === reqId)) {
+                      existing.push({ ticketId: ticket.id, rating, requestId: reqId });
+                      writePendingRatings(existing);
+                    }
+                    if (!cs.aborted) error.textContent = "Offline — rating saved locally and will sync on reconnect.";
+                    return;
+                  }
                   failed(cause);
                   return;
                 } finally {
