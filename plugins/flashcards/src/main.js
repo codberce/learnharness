@@ -258,7 +258,7 @@ export function activate(ctx) {
     const practice = scope => review.openPractice(buildPracticeCards(snapshot, scope));
     const pickerSlot = el('div', 'fc-picker'), fileInput = el('input'), fileStatus = el('p', 'fc-muted fc-file-status');
     const canConvertFiles = typeof ctx.documents?.toMarkdown === 'function';
-    fileInput.type = 'file'; fileInput.multiple = false; fileInput.hidden = true; fileInput.setAttribute('aria-label', 'Choose a file for flashcards');
+    fileInput.type = 'file'; fileInput.multiple = true; fileInput.hidden = true; fileInput.setAttribute('aria-label', 'Choose files for flashcards');
     fileStatus.setAttribute('role', 'status');
     let generationIds = [], generationButton, fileButton, filePreparing = false, cleanupMessage = null;
     function updateGenerationButtons() {
@@ -385,19 +385,33 @@ export function activate(ctx) {
     fileInput.addEventListener('change', async () => {
       const files = [...(fileInput.files || [])]; fileInput.value = '';
       if (signal.aborted || !canConvertFiles || filePreparing || activeBatch(snapshot?.batch) || !files.length) return;
-      if (files.length !== 1) { showError('Choose one file at a time.'); return; }
-      filePreparing = true; error.textContent = ''; fileStatus.textContent = 'Converting file…'; updateGenerationButtons();
+      filePreparing = true; error.textContent = ''; updateGenerationButtons();
       try {
-        const converted = await ctx.documents.toMarkdown(files[0], { signal });
-        if (signal.aborted) return;
+        const convertedList = [];
+        const allNotices = [];
+        for (let i = 0; i < files.length; i++) {
+          fileStatus.textContent = files.length === 1 ? 'Converting file…' : `Converting file ${i + 1} of ${files.length}…`;
+          const converted = await ctx.documents.toMarkdown(files[i], { signal });
+          if (signal.aborted) return;
+          convertedList.push(converted);
+          if (Array.isArray(converted.notices)) {
+            for (const n of converted.notices) allNotices.push(files.length === 1 ? n : `${converted.name}: ${n}`);
+          }
+        }
+        const combinedName = convertedList.length === 1
+          ? convertedList[0].name
+          : `${convertedList[0].name} (+${convertedList.length - 1} more)`;
+        const combinedMarkdown = convertedList.length === 1
+          ? convertedList[0].markdown
+          : convertedList.map(item => `# ${item.name}\n\n${item.markdown}`).join('\n\n---\n\n');
         fileStatus.textContent = 'Preparing generation…';
-        const preflight = await ctx.call('preflight-file', { name: converted.name, markdown: converted.markdown });
+        const preflight = await ctx.call('preflight-file', { name: combinedName, markdown: combinedMarkdown });
         if (signal.aborted) return;
         if (preflight.existingSourceId) {
           const opened = await ctx.call('open-file-deck', { sourceId: preflight.existingSourceId });
           if (signal.aborted) return;
           publish(opened.state); revealDeck(opened.deckId);
-        } else confirmFileGeneration(preflight, converted.notices, signal, state => revealDeck(state.batch?.deckId), { name: converted.name, markdown: converted.markdown });
+        } else confirmFileGeneration(preflight, allNotices, signal, state => revealDeck(state.batch?.deckId), { name: combinedName, markdown: combinedMarkdown });
       } catch (cause) { if (!signal.aborted) showError(message(cause)); }
       finally { if (!signal.aborted) { filePreparing = false; fileStatus.textContent = ''; updateGenerationButtons(); } }
     }, { signal });
