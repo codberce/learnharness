@@ -1493,39 +1493,89 @@ export function Chat({
 
 	// A stream that died MID-FLIGHT (network): the runner decoupled the turn
 	// from its view, so the server turn runs ON behind the error banner —
-	// re-enter the in-flight watch (the 1500ms fallback poll adopts at
-	// settle) instead of leaving the session blind until the next send's
-	// 409 merge-retry heals it. One record check per error transition.
+	// automatically reconnect with backoff across mobile LTE+/Tailscale drops
+	// instead of stranding the learner on a static error banner.
+	const STREAM_DROPPED_MESSAGE = "The connection dropped before the turn completed.";
 	const errorRef = useRef(error);
 	errorRef.current = error;
 	const nativeMessagesCountRef = useRef(nativeMessages.length);
 	nativeMessagesCountRef.current = nativeMessages.length;
 	const statusRef = useRef(status);
 	statusRef.current = status;
+	const [reconnectingDrop, setReconnectingDrop] = useState(false);
+
+	const recoverDroppedTurn = useCallback(
+		async (isCurrent: () => boolean = () => true): Promise<"recovered" | "failed" | "retry"> => {
+			try {
+				const record = await readRecord({ adoption: "none", isCurrent });
+				if (!record || !isCurrent()) return "retry";
+				if (record.turnInFlight === true) {
+					clearError();
+					attachToRunningTurn();
+					return "recovered";
+				}
+				if (!record.turnError) {
+					clearError();
+					stop();
+					await syncFromServer();
+					return "recovered";
+				}
+				await syncFromServer();
+				return "failed";
+			} catch {
+				return "retry";
+			}
+		},
+		[readRecord, clearError, attachToRunningTurn, stop, syncFromServer],
+	);
+
+	const isStreamDropped = status === "error" && error?.message === STREAM_DROPPED_MESSAGE;
+	useEffect(() => {
+		if (!isStreamDropped) {
+			setReconnectingDrop(false);
+			return;
+		}
+		let cancelled = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		setReconnectingDrop(true);
+		const delays = [0, 1200, 2500, 4000, 6000, 10000, 15000, 20000];
+		void (async () => {
+			for (const ms of delays) {
+				if (cancelled) return;
+				if (ms > 0) {
+					await new Promise<void>((resolve) => {
+						timer = setTimeout(resolve, ms);
+					});
+					timer = undefined;
+				}
+				if (cancelled) return;
+				const outcome = await recoverDroppedTurn(() => !cancelled);
+				if (cancelled) return;
+				if (outcome !== "retry") {
+					setReconnectingDrop(false);
+					return;
+				}
+			}
+			if (!cancelled) setReconnectingDrop(false);
+		})();
+		return () => {
+			cancelled = true;
+			if (timer) clearTimeout(timer);
+		};
+	}, [isStreamDropped, recoverDroppedTurn]);
+
 	const prevErrorStatusRef = useRef(status);
 	useEffect(() => {
 		const was = prevErrorStatusRef.current;
 		prevErrorStatusRef.current = status;
-		if (was === "error" || status !== "error") return;
+		if (was === "error" || status !== "error" || errorRef.current?.message === STREAM_DROPPED_MESSAGE) return;
 		let cancelled = false;
 		void (async () => {
 			try {
 				const record = await readRecord({ adoption: "none", isCurrent: () => !cancelled });
 				if (!record || cancelled) return;
-				const dropped = errorRef.current?.message === "The connection dropped before the turn completed.";
-				if (record.turnInFlight === true) {
-					if (dropped) {
-						clearError();
-						attachToRunningTurn();
-					} else {
-						setTurnInFlight(true);
-					}
-				} else if (dropped && !record.turnError) {
-					clearError();
-					void resumeStream();
-				} else {
-					void syncFromServer();
-				}
+				if (record.turnInFlight === true) setTurnInFlight(true);
+				else void syncFromServer();
 			} catch {
 				/* transient — the banner stands; reconnect resync or next send heals */
 			}
@@ -1533,7 +1583,7 @@ export function Chat({
 		return () => {
 			cancelled = true;
 		};
-	}, [status, readRecord, syncFromServer, clearError, attachToRunningTurn, resumeStream]);
+	}, [status, readRecord, syncFromServer]);
 
 	// ── Central job observability (contracts.ts "THE ASYNC PROTOCOL" §4) ──
 	// ONE fetch of /api/jobs drives every job surface (transcript dispatch
@@ -1636,18 +1686,18 @@ export function Chat({
 	useServerResync(() => {
 		fetchJobsRef.current();
 		if (localStreamRef.current) return;
+		const dropped =
+			statusRef.current === "error" &&
+			errorRef.current?.message === STREAM_DROPPED_MESSAGE;
+		if (dropped) {
+			void recoverDroppedTurn();
+			return;
+		}
 		void readRecord({ adoption: "none" })
 			.then((record) => {
 				if (!record || localStreamRef.current) return;
-				const dropped =
-					statusRef.current === "error" &&
-					errorRef.current?.message === "The connection dropped before the turn completed.";
 				if (record.turnInFlight === true) {
-					if (dropped) clearError();
 					attachToRunningTurn();
-				} else if (dropped && !record.turnError) {
-					clearError();
-					void resumeStream();
 				} else if (record.messages.length > nativeMessagesCountRef.current) {
 					void syncFromServer();
 				}
@@ -2342,14 +2392,30 @@ export function Chat({
 							)}
 							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 							{error && (
-								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
-									<span>Something went wrong: {error.message}</span>
-									{retryable && (
-										<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
-											Retry
+								reconnectingDrop && error.message === STREAM_DROPPED_MESSAGE ? (
+									<div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+										<span className="flex items-center gap-2">
+											<BrailleSpinner label="Reconnecting" />
+											<span>Connection paused — reconnecting to your PC…</span>
+										</span>
+										<Button variant="outline" size="xs" onClick={() => void recoverDroppedTurn()}>
+											Retry now
 										</Button>
-									)}
-								</div>
+									</div>
+								) : (
+									<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
+										<span>Something went wrong: {error.message}</span>
+										{error.message === STREAM_DROPPED_MESSAGE ? (
+											<Button variant="outline" size="xs" onClick={() => void recoverDroppedTurn()}>
+												Reconnect
+											</Button>
+										) : retryable && (
+											<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
+												Retry
+											</Button>
+										)}
+									</div>
+								)
 							)}
 						</div>
 
