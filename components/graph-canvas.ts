@@ -744,6 +744,8 @@ export class GraphCanvasRenderer {
 	private selectedId: string | null = null;
 	private selectedIds: ReadonlySet<string> = new Set();
 	private lassoRect: { x1: number; y1: number; x2: number; y2: number } | null = null;
+	private restoredCameraPendingCheck = false;
+	private restoredCameraViewport: { vw: number; vh: number } | null = null;
 	private worldLabelFont = "";
 	private world: WorldSizes = { nodeR: 0, glowOuter: 0, labelSize: 0, labelGap: 0 };
 
@@ -754,7 +756,7 @@ export class GraphCanvasRenderer {
 		 *  present it REPLACES the first-open fit; the graph opens exactly
 		 *  where the user left it (2026-09-15: a default zoom exists only
 		 *  on first open, ever). Invalid shapes fall back to fit. */
-		initialCamera?: { k: number; x: number; y: number } | null,
+		initialCamera?: { k: number; x: number; y: number; vw?: number; vh?: number } | null,
 	) {
 		this.canvas = canvas;
 		const ctx = canvas.getContext("2d");
@@ -786,6 +788,7 @@ export class GraphCanvasRenderer {
 			.on("wheel.zoom", null);
 
 		canvas.addEventListener("wheel", this.onWheel, { passive: false });
+		canvas.addEventListener("dblclick", this.onDblClick);
 		canvas.addEventListener("pointermove", this.onPointerMove);
 		canvas.addEventListener("pointerdown", this.onPointerDown);
 		canvas.addEventListener("pointerup", this.onPointerUp);
@@ -806,6 +809,13 @@ export class GraphCanvasRenderer {
 			typeof initialCamera.y === "number" && Number.isFinite(initialCamera.y)
 		) {
 			this.hasFit = true;
+			this.restoredCameraPendingCheck = true;
+			if (
+				typeof initialCamera.vw === "number" && Number.isFinite(initialCamera.vw) && initialCamera.vw > 0 &&
+				typeof initialCamera.vh === "number" && Number.isFinite(initialCamera.vh) && initialCamera.vh > 0
+			) {
+				this.restoredCameraViewport = { vw: initialCamera.vw, vh: initialCamera.vh };
+			}
 			select(canvas).call(
 				this.zoomBehavior.transform,
 				zoomIdentity.translate(initialCamera.x, initialCamera.y).scale(initialCamera.k),
@@ -825,6 +835,10 @@ export class GraphCanvasRenderer {
 			if (!this.hasFit) this.fit(); // first real size → fit once
 			else {
 				this.refreshFitZoom(); // the gate's "1×" is viewport-bound
+				if (this.restoredCameraPendingCheck && this.ensureRestoredCameraVisible()) {
+					this.draw();
+					return;
+				}
 				// Center-anchor (2026-09-17, owner): same world point under
 				// the NEW center. Applied through the zoom behavior like every
 				// camera move (d3 state, persistence, card-dismiss all agree).
@@ -863,8 +877,13 @@ export class GraphCanvasRenderer {
 		this.worldBBox = { minX, maxX, minY, maxY };
 		if (!this.hasFit && data.nodes.length > 0) this.fit();
 		// The camera may be user-restored (constructor initialCamera) — the
-		// gate's "1×" reference still needs the fresh bbox's fit zoom.
-		else this.refreshFitZoom();
+		// gate's "1×" reference still needs the fresh bbox's fit zoom. If the
+		// restored camera leaves the graph off-screen or heavily clipped (e.g.
+		// switching between desktop and mobile viewports), auto-frame cleanly.
+		else {
+			this.refreshFitZoom();
+			this.ensureRestoredCameraVisible();
+		}
 		// Rebuild the live sim around the fresh nodes. New data means the
 		// server spoke (merge or refetch); any pending commit is moot and
 		// the graph is at rest until the next drag.
@@ -985,7 +1004,15 @@ export class GraphCanvasRenderer {
 		const w = this.canvas.clientWidth;
 		const h = this.canvas.clientHeight;
 		if (w < 10 || h < 10) return; // layout not ready yet; the ResizeObserver retries
-		const t = fitTransform(this.worldBBox, w, h, 40);
+		// Frame inside the clear breathing space between the top chrome and
+		// the bottom floating composer so no node sits behind UI controls.
+		const sidePad = Math.min(56, w * 0.08);
+		const topPad = Math.min(80, h * 0.12);
+		const bottomPad = Math.min(168, h * 0.24);
+		const usableW = Math.max(40, w - 2 * sidePad);
+		const usableH = Math.max(40, h - topPad - bottomPad);
+		const inner = fitTransform(this.worldBBox, usableW, usableH, 0);
+		const t = { k: inner.k, x: sidePad + inner.x, y: topPad + inner.y };
 		this.kFit = t.k;
 		this.hasFit = true;
 		select(this.canvas).call(
@@ -1004,6 +1031,47 @@ export class GraphCanvasRenderer {
 		if (w >= 10 && h >= 10) this.kFit = fitTransform(this.worldBBox, w, h, 40).k;
 	}
 
+	/** If a persisted initialCamera lands off-screen or heavily clipped for
+	 *  the current viewport (e.g. saved on mobile, opened on desktop), fit
+	 *  the graph cleanly once. Never runs after the initial load check so
+	 *  intentional panning during a session is always respected. */
+	private ensureRestoredCameraVisible(): boolean {
+		if (!this.restoredCameraPendingCheck || !this.worldBBox || !this.data || this.data.nodes.length === 0) return false;
+		const w = this.canvas.clientWidth;
+		const h = this.canvas.clientHeight;
+		if (w < 10 || h < 10) return false;
+		this.restoredCameraPendingCheck = false;
+		const { x: tx, y: ty, k } = this.transform;
+		const { minX, maxX, minY, maxY } = this.worldBBox;
+		const sx1 = minX * k + tx;
+		const sx2 = maxX * k + tx;
+		const sy1 = minY * k + ty;
+		const sy2 = maxY * k + ty;
+		const projW = Math.max(1, sx2 - sx1);
+		const projH = Math.max(1, sy2 - sy1);
+		const interW = Math.max(0, Math.min(w, sx2) - Math.max(0, sx1));
+		const interH = Math.max(0, Math.min(h, sy2) - Math.max(0, sy1));
+		const overlapRatio = (interW * interH) / (projW * projH);
+		const pad = 16;
+		let inViewNodes = 0;
+		for (const n of this.data.nodes) {
+			if (isImpNodeId(n.id)) continue;
+			const nx = n.x * k + tx;
+			const ny = n.y * k + ty;
+			if (nx >= pad && nx <= w - pad && ny >= pad && ny <= h - pad) inViewNodes++;
+		}
+		const badScale = this.kFit > 0 && (k < this.kFit * 0.2 || k > this.kFit * 10);
+		const savedVw = this.restoredCameraViewport?.vw ?? null;
+		const viewportShifted = savedVw !== null && Math.abs(w - savedVw) / Math.max(w, savedVw) > 0.3;
+		const edgeClippedLopsided =
+			overlapRatio < 0.88 && (sx2 < w * 0.65 || sx1 > w * 0.35 || sy2 < h * 0.65 || sy1 > h * 0.35);
+		if (inViewNodes === 0 || overlapRatio < 0.35 || badScale || viewportShifted || edgeClippedLopsided) {
+			this.fit();
+			return true;
+		}
+		return false;
+	}
+
 	destroy(): void {
 		if (this.frameId !== null) cancelAnimationFrame(this.frameId);
 		if (this.commitTimer) clearTimeout(this.commitTimer);
@@ -1013,6 +1081,7 @@ export class GraphCanvasRenderer {
 		this.resizeObserver.disconnect();
 		select(this.canvas).on(".zoom", null);
 		this.canvas.removeEventListener("wheel", this.onWheel);
+		this.canvas.removeEventListener("dblclick", this.onDblClick);
 		this.canvas.removeEventListener("pointermove", this.onPointerMove);
 		this.canvas.removeEventListener("pointerdown", this.onPointerDown);
 		this.canvas.removeEventListener("pointerup", this.onPointerUp);
@@ -1022,6 +1091,15 @@ export class GraphCanvasRenderer {
 	}
 
 	// ── Event handlers (state mutation only — never draw) ──
+
+	/** Double-click empty canvas → cleanly fit the whole graph. */
+	private onDblClick = (e: MouseEvent) => {
+		if (e.button !== 0 || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+		const pos = this.eventPos(e);
+		if (this.pickAt(pos.x, pos.y)) return;
+		this.zoomTarget = null;
+		this.fit();
+	};
 
 	/** Wheel: accumulate the zoom target; the camera GLIDES toward it in the
 	 *  tick loop (cursor-anchored). Sensitivity formula is d3-zoom's own. */
@@ -1849,6 +1927,28 @@ export class GraphCanvasRenderer {
 			ctx.drawImage(this.regionCanvas, minX, minY, w, h);
 		}
 
+		// Hover / selection lineage focus (v0.8): compute upstream ancestors
+		// and downstream consequences once per frame so unrelated nodes, edges,
+		// and labels smoothly recede while the logical chain stays crisp.
+		const focusId = this.hoverId ?? this.selectedId ?? (this.hoverFade > 0.02 ? this.hoverNode?.id ?? null : null);
+		const focusVisible = Boolean(focusId && (!this.visible || this.visible.has(focusId)));
+		const focusStrength = !focusVisible
+			? 0
+			: this.selectedId && focusId === this.selectedId && !this.hoverId
+				? 1
+				: this.hoverFade;
+		let focusMembers: Set<string> | null = null;
+		let focusAncestors: Set<string> | null = null;
+		let focusDescendants: Set<string> | null = null;
+		if (focusVisible && focusId && focusStrength > 0.02) {
+			const logical = data.logicalEdges ?? data.edges;
+			const lineage = computeLineage(focusId, logical);
+			focusAncestors = lineage.ancestors;
+			focusDescendants = lineage.descendants;
+			focusMembers = new Set<string>([focusId, ...lineage.ancestors, ...lineage.descendants]);
+		}
+		const dimAlpha = focusMembers ? 1 - 0.72 * focusStrength : 1;
+
 		// 3. Edges: shafts + arrowheads from cached paths; width constant on
 		// screen (÷ k), geometry in world units (scales with the graph).
 		// Supports shafts: a second, thinner stroke (owner, 2026-09-29) —
@@ -1856,15 +1956,20 @@ export class GraphCanvasRenderer {
 		// A true 0-width stroke is undefined on canvas: the ratio's 0 end
 		// floors to a hairline (0.5px on screen — hiding is the toggle's).
 		if (settings.edgeWidth > 0) {
+			ctx.save();
+			ctx.globalAlpha = dimAlpha;
 			ctx.strokeStyle = data.colors.edge;
 			ctx.fillStyle = data.colors.edge;
 			ctx.lineWidth = settings.edgeWidth / k;
 			ctx.lineCap = "round";
 			ctx.stroke(this.shaftsPath);
 			ctx.fill(this.headsPath);
+			ctx.restore();
 		}
 
 		// 4. Nodes: default uniform Path2D + optional per-lens color batches + warning rings.
+		ctx.save();
+		ctx.globalAlpha = dimAlpha;
 		ctx.fillStyle = data.colors.node;
 		ctx.fill(this.nodesPath);
 		for (const [color, path] of this.coloredNodePaths) {
@@ -1878,13 +1983,14 @@ export class GraphCanvasRenderer {
 				ctx.stroke(path);
 			}
 		}
+		ctx.restore();
 
-		// 4b. Lineage highlighting on hover or selection (v0.8): upstream
-		//     ancestors in amber, downstream consequences in cyan.
-		const focusId = this.hoverId ?? this.selectedId;
-		if (focusId && (!this.visible || this.visible.has(focusId))) {
+		// 4b. Lineage highlighting on hover or selection (v0.8): crisp focused
+		//     nodes + upstream ancestors in amber, downstream consequences in cyan.
+		if (focusMembers && focusId) {
 			const logical = data.logicalEdges ?? data.edges;
-			const { ancestors, descendants } = computeLineage(focusId, logical);
+			const ancestors = focusAncestors ?? new Set<string>();
+			const descendants = focusDescendants ?? new Set<string>();
 			if (ancestors.size > 0 || descendants.size > 0) {
 				const arrowLen = settings.arrowLength;
 				const drawLineageEdges = (memberSet: Set<string>, includeFocusAsTarget: boolean, strokeColor: string) => {
@@ -1909,6 +2015,7 @@ export class GraphCanvasRenderer {
 						hPath.closePath();
 					}
 					ctx.save();
+					ctx.globalAlpha = focusStrength;
 					ctx.strokeStyle = strokeColor;
 					ctx.fillStyle = strokeColor;
 					ctx.lineWidth = Math.max(1.8, (settings.edgeWidth || 1) * 1.8) / k;
@@ -1929,6 +2036,20 @@ export class GraphCanvasRenderer {
 				if (ancestors.size > 0) drawLineageEdges(ancestors, true, "#f59e0b");
 				if (descendants.size > 0) drawLineageEdges(descendants, false, "#06b6d4");
 			}
+			// Re-draw focused & lineage node discs at full opacity above dimmed peers.
+			ctx.save();
+			ctx.globalAlpha = 1;
+			for (const id of focusMembers) {
+				if (this.visible && !this.visible.has(id)) continue;
+				const n = this.nodeById.get(id);
+				if (!n || isImpNodeId(n.id)) continue;
+				const r = nodeR * (n.radiusScale ?? 1);
+				ctx.fillStyle = n.color ?? data.colors.node;
+				ctx.beginPath();
+				ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+				ctx.fill();
+			}
+			ctx.restore();
 		}
 
 		// 4c. Lasso / multi-select rings (v0.8).
@@ -1952,11 +2073,12 @@ export class GraphCanvasRenderer {
 		// with the graph (they grow as you zoom in, Obsidian-style).
 		if (nodeAlpha > 0.01) {
 			ctx.save();
-			ctx.globalAlpha = nodeAlpha;
 			ctx.font = this.worldLabelFont;
 			for (const [id, lines] of this.labelLines) {
 				const n = this.nodeById.get(id);
 				if (!n) continue;
+				const isFocused = !focusMembers || focusMembers.has(id);
+				ctx.globalAlpha = isFocused ? nodeAlpha : nodeAlpha * dimAlpha;
 				drawNameLines(ctx, n.x, n.y, lines, this.world, data.colors.label);
 			}
 			ctx.restore();

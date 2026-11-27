@@ -26,6 +26,7 @@
 .fc-root .fc-selection-actions { justify-content: space-between; gap: 8px 16px; padding: 0 12px 8px; }
 .fc-root .fc-delete-selected { display: inline-flex; color: var(--muted-foreground, #888); }
 .fc-root .fc-selection-summary { display: flex; align-items: center; gap: 8px; margin-left: auto; white-space: nowrap; }
+.fc-root .fc-selection-summary[data-empty="1"] { display: none; }
 .fc-root .fc-selection-summary > .fc-muted { min-width: 10ch; text-align: right; }
 .fc-root .fc-tree-viewport { overflow-x: auto; }
 .fc-root .fc-tree-inner { min-width: 40rem; }

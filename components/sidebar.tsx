@@ -43,6 +43,49 @@ import { MobileNav } from "@/components/mobile-nav";
  */
 
 const STORAGE_KEY = "lh:sidebar-open";
+const WIDTH_STORAGE_KEY = "lh:sidebar-width";
+const DEFAULT_SIDEBAR_WIDTH = 288;
+const MIN_SIDEBAR_WIDTH = 240;
+const MAX_SIDEBAR_WIDTH = 420;
+
+interface TranscriptSearchHit {
+	kind: "session" | "proposition";
+	id: string;
+	title: string;
+	snippet: string;
+	rank: number;
+}
+
+/** Safely render SQLite FTS `<mark>...</mark>` snippets without innerHTML. */
+function renderMarkedSnippet(snippet: string): React.ReactNode {
+	const parts = snippet.split(/(<mark>[\s\S]*?<\/mark>)/g);
+	return parts.map((part, idx) => {
+		if (part.startsWith("<mark>") && part.endsWith("</mark>")) {
+			return (
+				<mark key={idx} className="rounded-xs bg-accent px-0.5 font-normal text-foreground">
+					{part.slice(6, -7)}
+				</mark>
+			);
+		}
+		return part;
+	});
+}
+
+async function downloadCompiledNotes(chatId: string): Promise<void> {
+	const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/compile-notes`, { cache: "no-store" });
+	if (!res.ok) return;
+	const data = (await res.json()) as { filename?: string; markdown?: string };
+	if (typeof data.markdown !== "string") return;
+	const blob = new Blob([data.markdown], { type: "text/markdown;charset=utf-8" });
+	const url = URL.createObjectURL(blob);
+	const a = document.createElement("a");
+	a.href = url;
+	a.download = data.filename || `session-${chatId}-notes.md`;
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+	setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 /*
  * Narrow-window behavior (owner, 2026-09-17): below SIDEBAR_AUTOCLOSE the
@@ -364,7 +407,7 @@ export function SessionRow({
 		>
 			<SessionStatus busy={chat.busy || chat.compacting} />
 			<span className="min-w-0 flex-1">
-				<span className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
+				<span title={chat.title} className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
 				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat)}</span>}
 			</span>
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
@@ -444,10 +487,64 @@ function SessionsSidebar() {
 	const [chats, setChats] = useState<ChatListItem[] | null>(null);
 	const [query, setQuery] = useState("");
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
+	const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
+	const [resizing, setResizing] = useState(false);
+	const [fullTextHits, setFullTextHits] = useState<TranscriptSearchHit[]>([]);
 	useEffect(() => {
 		const stored = window.localStorage.getItem(KIND_FILTER_KEY);
 		if (stored === "teach" || stored === "all" || stored === "practice") setKindFilter(stored);
+		const storedWidth = Number(window.localStorage.getItem(WIDTH_STORAGE_KEY));
+		if (Number.isFinite(storedWidth) && storedWidth >= MIN_SIDEBAR_WIDTH && storedWidth <= MAX_SIDEBAR_WIDTH) {
+			setSidebarWidth(Math.round(storedWidth));
+		}
 	}, []);
+	const startResize = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+		if (e.button !== 0) return;
+		e.preventDefault();
+		const startX = e.clientX;
+		const startW = sidebarWidth;
+		let latestW = startW;
+		setResizing(true);
+		const onMove = (ev: PointerEvent) => {
+			latestW = Math.round(Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, startW + (ev.clientX - startX))));
+			setSidebarWidth(latestW);
+		};
+		const onUp = () => {
+			setResizing(false);
+			window.removeEventListener("pointermove", onMove);
+			window.removeEventListener("pointerup", onUp);
+			window.removeEventListener("pointercancel", onUp);
+			try { window.localStorage.setItem(WIDTH_STORAGE_KEY, String(latestW)); } catch {}
+		};
+		window.addEventListener("pointermove", onMove);
+		window.addEventListener("pointerup", onUp);
+		window.addEventListener("pointercancel", onUp);
+	}, [sidebarWidth]);
+	useEffect(() => {
+		const q = query.trim();
+		if (q.length < 2) {
+			setFullTextHits([]);
+			return;
+		}
+		const controller = new AbortController();
+		const timer = setTimeout(() => {
+			fetch(`/api/search/fulltext?q=${encodeURIComponent(q)}&limit=8`, {
+				cache: "no-store",
+				signal: controller.signal,
+			})
+				.then((res) => (res.ok ? (res.json() as Promise<{ hits?: TranscriptSearchHit[] }>) : { hits: [] }))
+				.then((data) => {
+					if (!controller.signal.aborted) setFullTextHits(Array.isArray(data.hits) ? data.hits : []);
+				})
+				.catch(() => {
+					if (!controller.signal.aborted) setFullTextHits([]);
+				});
+		}, 180);
+		return () => {
+			clearTimeout(timer);
+			controller.abort();
+		};
+	}, [query]);
 	const setFilter = useCallback((f: SessionKindFilter) => {
 		setKindFilter(f);
 		window.localStorage.setItem(KIND_FILTER_KEY, f);
@@ -500,6 +597,17 @@ function SessionsSidebar() {
 	const rows = useMemo(() => tree && flattenSessionTree(tree, isFolderOpen), [tree, isFolderOpen]);
 	// The keyboard walk follows the visible session rows in tree order.
 	const shown = useMemo(() => rows?.flatMap((r) => r.type === "session" ? [r.session] : []) ?? null, [rows]);
+	const transcriptHits = useMemo(() => {
+		if (query.trim().length < 2 || fullTextHits.length === 0) return [];
+		const shownIds = new Set((shown ?? []).map((c) => c.id));
+		const chatById = new Map((chats ?? []).map((c) => [c.id, c]));
+		return fullTextHits.filter((hit) => {
+			if (hit.kind !== "session" || shownIds.has(hit.id)) return false;
+			const chat = chatById.get(hit.id);
+			if (chat && kindFilter !== "all" && (chat.kind ?? "teach") !== kindFilter) return false;
+			return true;
+		});
+	}, [query, fullTextHits, shown, chats, kindFilter]);
 
 	const refreshInFlightRef = useRef(false);
 	const refresh = useCallback(async () => {
@@ -856,16 +964,33 @@ function SessionsSidebar() {
 				/>
 			)}
 			<aside
+				style={{ "--lh-sidebar-w": `${sidebarWidth}px` } as React.CSSProperties}
 				className={cn(
-					"sidebar-motion shrink-0 overflow-hidden duration-200",
+					!resizing && "sidebar-motion duration-200",
+					"shrink-0 overflow-hidden",
 					"fixed inset-y-0 left-0 z-50 md:static md:z-auto",
 					open
-						? "w-[min(82vw,18rem)] translate-x-0 shadow-2xl md:w-72 md:shadow-none"
+						? "w-[min(82vw,18rem)] translate-x-0 shadow-2xl md:w-[var(--lh-sidebar-w)] md:shadow-none"
 						: "pointer-events-none w-0 -translate-x-full md:pointer-events-auto md:translate-x-0 md:w-0",
 				)}
 				aria-hidden={!open}
 			>
-			<div className="flex h-full w-[min(82vw,18rem)] flex-col border-r bg-background md:w-72">
+			<div className="relative flex h-full w-[min(82vw,18rem)] flex-col border-r bg-background md:w-[var(--lh-sidebar-w)]">
+				<div
+					role="separator"
+					aria-orientation="vertical"
+					aria-label="Resize sidebar"
+					title="Drag to resize · double-click to reset"
+					onPointerDown={startResize}
+					onDoubleClick={() => {
+						setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+						try { window.localStorage.setItem(WIDTH_STORAGE_KEY, String(DEFAULT_SIDEBAR_WIDTH)); } catch {}
+					}}
+					className={cn(
+						"lh-no-drag absolute inset-y-0 right-0 z-10 hidden w-1.5 cursor-col-resize transition-colors md:block",
+						resizing ? "bg-primary/40" : "hover:bg-border",
+					)}
+				/>
 				{/* LH wordmark — the owner's header; close toggle sits at the edge.
 				    Merged chrome (2026-09-17): in Electron this band is the
 				    window's drag surface and starts after the traffic lights
@@ -1062,9 +1187,40 @@ function SessionsSidebar() {
 					)}
 					{rows === null ? (
 						<div className="px-4 py-4 text-xs text-muted-foreground">Loading…</div>
-					) : rows.length === 0 && (
+					) : rows.length === 0 && transcriptHits.length === 0 && (
 						<div className="px-4 py-4 text-xs text-muted-foreground">
 							{query.trim() ? "No sessions match." : "No sessions yet."}
+						</div>
+					)}
+					{transcriptHits.length > 0 && (
+						<div data-testid="transcript-search-hits" className="mt-2 border-t border-border/60 pt-2">
+							<div className="px-3 pb-1 text-[10px] uppercase tracking-widest text-muted-foreground/70">
+								In transcripts
+							</div>
+							{transcriptHits.map((hit) => (
+								<button
+									key={hit.id}
+									type="button"
+									onClick={() => {
+										setKbdIndex(null);
+										closeMobile();
+										router.push(`/chat/${hit.id}`);
+									}}
+									className={cn(
+										"flex w-full flex-col gap-0.5 px-3 py-1.5 text-left transition-colors hover:bg-accent",
+										pathname === `/chat/${hit.id}` && "bg-accent",
+									)}
+								>
+									<span title={hit.title} className="block truncate text-xs font-medium text-foreground">
+										{hit.title}
+									</span>
+									{hit.snippet && (
+										<span className="block truncate text-[11px] text-muted-foreground">
+											{renderMarkedSnippet(hit.snippet)}
+										</span>
+									)}
+								</button>
+							))}
 						</div>
 					)}
 					{/* Empty space below the list: drop here to move out of all folders. */}
@@ -1152,6 +1308,43 @@ function SessionsSidebar() {
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 						>
 							Export as Markdown…
+						</button>
+						<button
+							type="button"
+							data-testid="ctx-compile-notes"
+							onClick={() => {
+								const chatId = ctxChatId;
+								setCtxChatId(null);
+								void downloadCompiledNotes(chatId);
+							}}
+							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+						>
+							Compile textbook notes…
+						</button>
+						<button
+							type="button"
+							data-testid="ctx-branch"
+							onClick={() => {
+								const chatId = ctxChatId;
+								setCtxChatId(null);
+								void fetch(`/api/chats/${encodeURIComponent(chatId)}/branch`, {
+									method: "POST",
+									headers: { "Content-Type": "application/json" },
+									body: JSON.stringify({}),
+								})
+									.then((res) => (res.ok ? (res.json() as Promise<{ id?: string }>) : null))
+									.then((data) => {
+										if (data?.id) {
+											closeMobile();
+											void refresh();
+											router.push(`/chat/${data.id}`);
+										}
+									})
+									.catch((err) => console.error("branch failed:", err));
+							}}
+							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+						>
+							Branch session
 						</button>
 						<button
 							type="button"

@@ -70,7 +70,8 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, GraduationCapIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, DumbbellIcon, EllipsisIcon, GraduationCapIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { MenuShell } from "@/components/menu-shell";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -814,8 +815,55 @@ export function Chat({
 	const [capturedImages, setCapturedImages] = useState<Array<{ type: "image"; data: string; mimeType: string }>>([]);
 	const capturedImagesRef = useRef(capturedImages);
 	capturedImagesRef.current = capturedImages;
+	const router = useRouter();
 	const [editingBranchMsg, setEditingBranchMsg] = useState<{ id: string; text: string } | null>(null);
 	const [branchingInline, setBranchingInline] = useState(false);
+	const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
+	const sessionMenuAnchorRef = useRef<HTMLButtonElement | null>(null);
+	useEffect(() => {
+		if (!sessionMenuOpen) return;
+		const onPointerDown = (e: PointerEvent) => {
+			const target = e.target as Node;
+			if (target instanceof Element && target.closest("[data-lh-menu]")) return;
+			if (sessionMenuAnchorRef.current?.contains(target)) return;
+			setSessionMenuOpen(false);
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		return () => document.removeEventListener("pointerdown", onPointerDown);
+	}, [sessionMenuOpen]);
+	const compileTextbookNotes = useCallback(async () => {
+		try {
+			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/compile-notes`, { cache: "no-store" });
+			if (!res.ok) return;
+			const data = (await res.json()) as { filename?: string; markdown?: string };
+			if (typeof data.markdown !== "string") return;
+			const blob = new Blob([data.markdown], { type: "text/markdown;charset=utf-8" });
+			const url = URL.createObjectURL(blob);
+			const a = document.createElement("a");
+			a.href = url;
+			a.download = data.filename || `session-${chatId}-notes.md`;
+			document.body.appendChild(a);
+			a.click();
+			a.remove();
+			setTimeout(() => URL.revokeObjectURL(url), 1000);
+		} catch (err) {
+			console.error("compile notes failed:", err);
+		}
+	}, [chatId]);
+	const branchWholeSession = useCallback(async () => {
+		try {
+			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/branch`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({}),
+			});
+			if (!res.ok) return;
+			const data = (await res.json()) as { id?: string };
+			if (data.id) router.push(`/chat/${data.id}`);
+		} catch (err) {
+			console.error("branch session failed:", err);
+		}
+	}, [chatId, router]);
 	const [ttsEnabled, setTtsEnabled] = useState(false);
 	useEffect(() => {
 		try {
@@ -1108,7 +1156,6 @@ export function Chat({
 	// Advancing the lesson does not close or disable an old conversation.
 	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
 	const selectionActions = useMemo(() => [citeAction, ...sideActions], [citeAction, sideActions]);
-	const router = useRouter();
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
 	const citationActions = useMemo<CitationActions>(() => ({
@@ -1848,6 +1895,73 @@ export function Chat({
 						<PhaseChip phase={phases.at(-1) ?? "probe"} />
 					)}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
+					<Hint label="Session actions" side="bottom">
+						<Button
+							ref={sessionMenuAnchorRef}
+							type="button"
+							variant="ghost"
+							size="icon"
+							aria-label="Session actions"
+							aria-haspopup="menu"
+							aria-expanded={sessionMenuOpen}
+							data-testid="session-more-actions"
+							onClick={(e) => {
+								blurAfterPointerClick(e);
+								setSessionMenuOpen((v) => !v);
+							}}
+							className="lh-no-drag size-8 shrink-0 text-muted-foreground hover:text-foreground"
+						>
+							<EllipsisIcon className="size-4" />
+						</Button>
+					</Hint>
+					{sessionMenuOpen && (
+						<MenuShell
+							onClose={() => { setSessionMenuOpen(false); return "closed"; }}
+							anchorRef={sessionMenuAnchorRef}
+							testid="session-actions-menu"
+							preferredSide="down"
+							align="right"
+							menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+						>
+							<button
+								type="button"
+								role="menuitem"
+								data-testid="session-menu-compile-notes"
+								onClick={() => {
+									setSessionMenuOpen(false);
+									void compileTextbookNotes();
+								}}
+								className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+							>
+								Compile textbook notes…
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								data-testid="session-menu-branch"
+								onClick={() => {
+									setSessionMenuOpen(false);
+									void branchWholeSession();
+								}}
+								className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+							>
+								Branch session
+							</button>
+							<div className="my-0.5 border-t border-border/60" aria-hidden="true" />
+							<button
+								type="button"
+								role="menuitem"
+								data-testid="session-menu-review-queue"
+								onClick={() => {
+									setSessionMenuOpen(false);
+									router.push("/?view=dashboard");
+								}}
+								className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								Study review queue
+							</button>
+						</MenuShell>
+					)}
 				</TopBar>
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />

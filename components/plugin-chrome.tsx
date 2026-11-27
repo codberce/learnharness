@@ -1,12 +1,14 @@
 "use client";
 
-import { Children, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Children, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { usePathname } from "next/navigation";
 import { EllipsisIcon, PuzzleIcon } from "lucide-react";
 import type { PluginAction, PluginActionContext } from "@/src/core";
 import type { FrontendPlugin } from "@/components/plugin-manager";
 import { usePlugins } from "@/components/plugins";
 import { useSidebar } from "@/components/sidebar";
 import { useInteractionLayers } from "@/components/interaction-layers";
+import { useServerEvent } from "@/components/server-events";
 import { MenuShell } from "@/components/menu-shell";
 import { Hint } from "@/components/ui/hint";
 
@@ -46,13 +48,14 @@ function ActionIcon({ action }: { action: PluginAction }) {
 		: <PuzzleIcon aria-hidden="true" className="size-4 shrink-0" />;
 }
 
-function ActionButton({ item, context, captureContext, className, iconOnly = false, menuItem = false, onRun }: {
+function ActionButton({ item, context, captureContext, className, iconOnly = false, menuItem = false, badge, onRun }: {
 	item: PlacedPluginAction;
 	context: PluginActionContext;
 	captureContext?: () => PluginActionContext | undefined;
 	className: string;
 	iconOnly?: boolean;
 	menuItem?: boolean;
+	badge?: string | number | null;
 	onRun?: () => void;
 }) {
 	const { manager } = usePlugins();
@@ -63,6 +66,11 @@ function ActionButton({ item, context, captureContext, className, iconOnly = fal
 			onClick={() => { void manager?.runAction(item.pluginId, item.action, () => { const captured = captureContext ? captureContext() : context; if (captured) onRun?.(); return captured; }); }}>
 			<ActionIcon action={item.action} />
 			{!iconOnly && <span className="min-w-0 truncate">{item.action.name}</span>}
+			{!iconOnly && badge !== undefined && badge !== null && badge !== "" && (
+				<span data-testid={`plugin-action-badge-${item.pluginId}`} className="ml-auto shrink-0 tabular-nums text-[11px] font-normal tracking-normal text-muted-foreground/80">
+					{badge}
+				</span>
+			)}
 		</button>
 	</Hint>;
 }
@@ -72,14 +80,58 @@ const GRAPH_CONTEXT = { placement: "graph", surface: "graph" } as const;
 const SIDEBAR_BUTTON = "flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
 const TOP_BUTTON = "flex h-9 min-w-0 max-w-48 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
 
+/** Quietly reads the due flashcard count so the Flashcards sidebar door can
+ *  show a subtle right-aligned tabular number without polling or clutter. */
+function useFlashcardsDueCount(enabled: boolean): number | null {
+	const [dueCount, setDueCount] = useState<number | null>(null);
+	const pathname = usePathname();
+	const refresh = useCallback(async () => {
+		if (!enabled) return;
+		try {
+			const res = await fetch("/api/epistemic", { cache: "no-store" });
+			if (!res.ok) return;
+			const data = (await res.json()) as { epistemic?: { dueFlashcardsCount?: unknown } };
+			const count = data?.epistemic?.dueFlashcardsCount;
+			if (typeof count === "number" && Number.isFinite(count)) setDueCount(count);
+		} catch {
+			// quiet best-effort
+		}
+	}, [enabled]);
+	useEffect(() => {
+		if (!enabled) return;
+		void refresh();
+	}, [enabled, pathname, refresh]);
+	useEffect(() => {
+		if (!enabled) return;
+		const onVis = () => { if (document.visibilityState === "visible") void refresh(); };
+		document.addEventListener("visibilitychange", onVis);
+		return () => document.removeEventListener("visibilitychange", onVis);
+	}, [enabled, refresh]);
+	useServerEvent("activity-changed", () => void refresh());
+	useServerEvent("plugin-message", (ev) => {
+		if (ev.pluginId === "flashcards") void refresh();
+	});
+	return dueCount;
+}
+
 /** Core teaching/practice children lead the same row-major grid as placed actions. */
 export function PluginSidebarActions({ children }: { children: ReactNode }) {
 	const { snapshot } = usePlugins();
 	const actions = placedPluginActions(snapshot.plugins, SIDEBAR_CONTEXT);
+	const hasFlashcards = actions.some((item) => item.pluginId === "flashcards");
+	const dueCount = useFlashcardsDueCount(hasFlashcards);
 	const count = Children.count(children) + actions.length;
 	return <div data-testid="sidebar-actions" className={`lh-plugin-scroll mx-3 mb-2 grid max-h-[10.25rem] shrink-0 gap-1.5 overflow-y-auto ${count >= 6 ? "grid-cols-2" : "grid-cols-1"}`}>
 		{children}
-		{actions.map(item => <ActionButton key={item.key} item={item} context={SIDEBAR_CONTEXT} className={SIDEBAR_BUTTON} />)}
+		{actions.map(item => (
+			<ActionButton
+				key={item.key}
+				item={item}
+				context={SIDEBAR_CONTEXT}
+				className={SIDEBAR_BUTTON}
+				badge={item.pluginId === "flashcards" && dueCount !== null && dueCount > 0 ? dueCount : null}
+			/>
+		))}
 	</div>;
 }
 

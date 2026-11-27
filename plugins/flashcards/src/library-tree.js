@@ -174,7 +174,8 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
       if (query && !deckMatches && !matching.length) continue;
       const key = `deck:${deck.id}`, tokens = all.length ? [...new Set(all.flatMap(leaves))] : [`deck:${deck.id}`];
       const r = row(key, { kind: 'deck', deck, archive: false }, deck.name, tokens, matching.map(p => proposition(p, deck, false)));
-      r.cells = { propositions: String(all.length), due: String(deck.due), new: `${deck.newToday} / ${deck.newLimit}` }; rows.push(r);
+      const newCell = deck.newLimit != null ? `${deck.newToday ?? 0} / ${deck.newLimit}` : '—';
+      r.cells = { propositions: String(all.length), due: String(deck.due ?? 0), new: newCell }; rows.push(r);
     }
     const archived = state.propositions.filter(p => p.archived && includes(p));
     if (archived.length) {

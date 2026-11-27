@@ -1135,6 +1135,28 @@ export function GraphView({
 		window.addEventListener("lh:kbd-find", onFind);
 		return () => window.removeEventListener("lh:kbd-find", onFind);
 	}, [chainsOpen, interactions]);
+	// Keyboard shortcut: pressing `0` (with no input focused and no overlay open)
+	// cleanly frames the whole graph, matching standard canvas tools.
+	useEffect(() => {
+		if (chainsOpen || !snapshot || snapshot.nodes.length === 0) return;
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key !== "0" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+			const active = document.activeElement;
+			if (
+				active instanceof HTMLInputElement ||
+				active instanceof HTMLTextAreaElement ||
+				active instanceof HTMLSelectElement ||
+				(active instanceof HTMLElement && active.isContentEditable)
+			) {
+				return;
+			}
+			if (interactions.getActiveModal() || interactions.getTopLayer()?.kind === "popup") return;
+			e.preventDefault();
+			rendererRef.current?.fit();
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [chainsOpen, snapshot, interactions]);
 	// PRACTICE SELECT (2026-10-04): the parent's chip drives the select
 	// mode; closing (either the picker's confirm or its X) reports back so
 	// the chip's open state and the table's never disagree.
@@ -1366,17 +1388,24 @@ export function GraphView({
 		// user left it — zoom AND pan, in localStorage (per-device view
 		// state, deliberately NOT the server settings ledger). Absent or
 		// corrupt → undefined → the renderer fits on first open, ever.
-		let initialCamera: { k: number; x: number; y: number } | null = null;
+		let initialCamera: { k: number; x: number; y: number; vw?: number; vh?: number } | null = null;
 		try {
 			const stored = localStorage.getItem(CAMERA_STORAGE_KEY);
 			if (stored) {
-				const parsed = JSON.parse(stored) as { k?: unknown; x?: unknown; y?: unknown };
+				const parsed = JSON.parse(stored) as { k?: unknown; x?: unknown; y?: unknown; vw?: unknown; vh?: unknown };
 				if (
 					typeof parsed.k === "number" && Number.isFinite(parsed.k) && parsed.k > 0 &&
 					typeof parsed.x === "number" && Number.isFinite(parsed.x) &&
 					typeof parsed.y === "number" && Number.isFinite(parsed.y)
-				)
-					initialCamera = { k: parsed.k, x: parsed.x, y: parsed.y };
+				) {
+					initialCamera = {
+						k: parsed.k,
+						x: parsed.x,
+						y: parsed.y,
+						...(typeof parsed.vw === "number" && Number.isFinite(parsed.vw) ? { vw: parsed.vw } : {}),
+						...(typeof parsed.vh === "number" && Number.isFinite(parsed.vh) ? { vh: parsed.vh } : {}),
+					};
+				}
 			}
 		} catch {
 			// Corrupt entry → treat as absent; the renderer fits.
@@ -1384,14 +1413,14 @@ export function GraphView({
 		// Debounced camera writes: a pan emits hundreds of transforms per
 		// second; one trailing write per quiet spell is plenty.
 		let cameraTimer: ReturnType<typeof setTimeout> | null = null;
-		let lastCamera: { k: number; x: number; y: number } | null = null;
+		let lastCamera: { k: number; x: number; y: number; vw: number; vh: number } | null = null;
 		const persistCamera = (t: { k: number; x: number; y: number }) => {
-			lastCamera = t;
+			lastCamera = { k: t.k, x: t.x, y: t.y, vw: canvas.clientWidth, vh: canvas.clientHeight };
 			if (cameraTimer) clearTimeout(cameraTimer);
 			cameraTimer = setTimeout(() => {
 				cameraTimer = null;
 				try {
-					localStorage.setItem(CAMERA_STORAGE_KEY, JSON.stringify(t));
+					localStorage.setItem(CAMERA_STORAGE_KEY, JSON.stringify(lastCamera));
 				} catch {
 					// Storage full/blocked: camera persistence is best-effort.
 				}

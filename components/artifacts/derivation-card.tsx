@@ -10,6 +10,11 @@ import {
 	type DerivationGrade,
 } from "@/src/core";
 import { ChatActionsContext } from "@/components/chat";
+import { ToolContentResponse } from "@/components/ai-elements/message";
+
+const DERIVATION_TEXT =
+	"[--font-prose:var(--font-ui)] [--lh-prose-size:var(--text-xs)] [--lh-prose-leading:1.5] " +
+	"[&_[data-streamdown=inline-code]]:[font-size:inherit] [&_[data-streamdown=inline-code]]:[color:inherit]";
 
 /**
  * Interactive Proof / Derivation Builder card (v0.8):
@@ -78,7 +83,12 @@ export function DerivationBuilderCard({
 						Proof / Derivation Builder
 					</div>
 					<h3 className="text-sm font-semibold">{exercise.title}</h3>
-					<p className="mt-0.5 text-xs text-muted-foreground">Goal: {exercise.goal}</p>
+					<div className="mt-0.5 flex items-baseline gap-1 text-xs text-muted-foreground">
+						<span className="shrink-0">Goal:</span>
+						<ToolContentResponse mode="static" className={`${DERIVATION_TEXT} min-w-0 flex-1 text-muted-foreground`}>
+							{exercise.goal}
+						</ToolContentResponse>
+					</div>
 				</div>
 				<button
 					type="button"
@@ -108,7 +118,9 @@ export function DerivationBuilderCard({
 									className="flex items-start gap-2 rounded-lg border bg-card px-2.5 py-2 text-left text-xs transition-colors hover:border-primary/60 hover:bg-accent/50"
 								>
 									<PlusIcon className="mt-0.5 size-3.5 shrink-0 text-primary" />
-									<span>{step.text}</span>
+									<ToolContentResponse mode="static" className={`${DERIVATION_TEXT} min-w-0 flex-1`}>
+										{step.text}
+									</ToolContentResponse>
 								</button>
 							))
 						)}
@@ -143,10 +155,15 @@ export function DerivationBuilderCard({
 											{index + 1}.
 										</span>
 										<div className="min-w-0 flex-1">
-											<div>{step.text}</div>
+											<ToolContentResponse mode="static" className={DERIVATION_TEXT}>
+												{step.text}
+											</ToolContentResponse>
 											{step.justification && (
-												<div className="mt-0.5 text-[10px] text-muted-foreground">
-													Because: {step.justification}
+												<div className="mt-0.5 flex items-baseline gap-1 text-[10px] text-muted-foreground">
+													<span className="shrink-0">Because:</span>
+													<ToolContentResponse mode="static" className={`${DERIVATION_TEXT} [--lh-prose-size:10px] [--lh-prose-leading:1.4] min-w-0 flex-1 text-muted-foreground`}>
+														{step.justification}
+													</ToolContentResponse>
 												</div>
 											)}
 										</div>
