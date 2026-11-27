@@ -106,8 +106,13 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 	const continueIfOwed = useCallback((record: readonly LhMessage[]) => void model.continueIfOwed(record), [model]);
 	const steer = useCallback((text: string, images?: import("@/src/core").PluginSubmissionContent["images"], onAccepted?: () => void, onDeliverySettled?: () => void) => model.steer(text, images, onAccepted, onDeliverySettled), [model]);
 	const submitAnswer = useCallback(
-		(tool: string, toolCallId: string, output: QuestionAnswerData, questionKey?: string) =>
-			void model.submitAnswer(tool, toolCallId, output, questionKey),
+		(
+			tool: string,
+			toolCallId: string,
+			output: QuestionAnswerData,
+			questionKey?: string,
+			occurrence?: import("@/src/core").PluginSubmissionOccurrence,
+		) => void model.submitAnswer(tool, toolCallId, output, questionKey, occurrence),
 		[model],
 	);
 	const dismissQuestion = useCallback(

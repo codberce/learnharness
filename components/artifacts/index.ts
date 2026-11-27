@@ -8,7 +8,6 @@ import { ProbeDoneCard } from "@/components/artifacts/probe-done-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 import { ProblemCard, ConcludeCard } from "@/components/practice-cards";
 import { DerivationArtifactCard } from "@/components/artifacts/derivation-card";
-import { TeachBackAssessCard } from "@/components/artifacts/teachback-card";
 
 /**
  * Artifact renderer registry — the extension point for tool-part UI.
@@ -59,5 +58,4 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	inspect_nodes: ToolCallCard,
 	trace_prerequisites: ToolCallCard,
 	derivation_exercise: DerivationArtifactCard,
-	teachback_assess: TeachBackAssessCard,
 };

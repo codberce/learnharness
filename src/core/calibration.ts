@@ -50,10 +50,16 @@ export function extractCalibrationSamples(messages: readonly LhMessage[]): Calib
 		if (details.dontKnow === true) continue;
 		if (details.confidenceTouched === false) continue;
 		if (typeof details.confidence !== "number" || !Number.isFinite(details.confidence)) continue;
-		if (typeof details.isCorrect !== "boolean") continue;
+		const correct =
+			typeof details.correct === "boolean"
+				? details.correct
+				: typeof details.isCorrect === "boolean"
+					? details.isCorrect
+					: undefined;
+		if (correct === undefined) continue;
 		out.push({
 			confidence: Math.max(0, Math.min(1, details.confidence / 100)),
-			correct: details.isCorrect,
+			correct,
 			at: typeof m.timestamp === "number" ? m.timestamp : Date.now(),
 		});
 	}

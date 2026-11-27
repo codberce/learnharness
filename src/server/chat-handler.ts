@@ -6,7 +6,6 @@ import {
 	type AgentBuildOptions,
 	type TeachingAgent,
 } from "../agent/teacher-agent.ts";
-import { createTeachBackAgent } from "../agent/teachback-agent.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { connectionBackgroundAllowed as subscriptionBackgroundAllowed, connectionScopeCurrent, isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import { nativeSubscriptionError } from "../agent/subscription-stream.ts";
@@ -172,9 +171,19 @@ function resolveEngine(role: ModelRole): PiEngine | undefined {
 	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role])) : undefined;
 }
 
-/** Resolve the configured Cheap-slot engine (used by bridge synthesis & helpers). */
-export function resolveCheapEngine(): PiEngine | undefined {
-	return resolveEngine("auditor");
+/** Resolve the compaction engine consistently across synchronous preflight
+ *  (`ensureCompacted`) and background settle (`kickCompaction`). Always uses
+ *  `cacheRetention: "none"` since one-shot summaries never reuse their prefix. */
+function resolveCompactionEngine(
+	conversationSpec: NonNullable<ReturnType<typeof resolveConversationSpec>>,
+	compactionModelSlot: "session" | "cheap" | undefined,
+): PiEngine {
+	const cheapCompactionSpec = compactionModelSlot === "cheap"
+		? resolveRoleSpec("extractor", stores.settingsStore.readSettings())
+		: undefined;
+	return cheapCompactionSpec
+		? piEngineForSpec(cheapCompactionSpec, true, undefined, () => "none")
+		: piEngineForSpec(conversationSpec, true, undefined, () => "none");
 }
 
 /** Slot policy is independent of model overrides. Read fresh per operation,
@@ -346,12 +355,7 @@ export async function handleChatInput(
 	let compactionEngine: PiEngine;
 	try {
 		conversationEngine = piEngineForSpec(conversation, () => callPurpose.background, lifecycle, retentionForSlot("strong"));
-		const cheapCompactionSpec = effective.compaction.modelSlot === "cheap"
-			? resolveRoleSpec("extractor", stores.settingsStore.readSettings())
-			: undefined;
-		compactionEngine = cheapCompactionSpec
-			? piEngineForSpec(cheapCompactionSpec, true, undefined, () => "none")
-			: piEngineForSpec(conversation, true, undefined, () => "none");
+		compactionEngine = resolveCompactionEngine(conversation, effective.compaction.modelSlot);
 	}
 	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
 	const capturedPolicy = submissionImagePolicyKey(conversationEngine);
@@ -740,16 +744,17 @@ export async function handleChatInput(
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
 		cadence: effective.agent.cadence,
+		quizzing: effective.agent.quizzing,
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
 	// session builds the practitioner from turn 1 — no prober→teacher
 	// split, no plan/question/job tools; the whole registry is
 	// problem + conclude. buildAgent stays honored (the test seam is
 	// uniform across kinds).
-	let cachedEpistemic: ReturnType<typeof getEpistemicSnapshot>["epistemic"] | undefined;
+	let cachedSnapshot: ReturnType<typeof getEpistemicSnapshot> | undefined;
+	const loadSnapshot = () => (cachedSnapshot ??= getEpistemicSnapshot());
 	const epistemicOf = (nodeId: string) => {
-		cachedEpistemic ??= getEpistemicSnapshot().epistemic;
-		const st = cachedEpistemic.nodes[nodeId];
+		const st = loadSnapshot().epistemic.nodes[nodeId];
 		if (!st) return undefined;
 		return {
 			status: st.status,
@@ -759,9 +764,9 @@ export async function handleChatInput(
 			practiceAttempts: st.practiceStats.attempts,
 		};
 	};
-	// Session-opening 60-second retrieval warmup on decaying/fragile prerequisites (v0.8):
-	let warmupContext: string | undefined;
-	if (record.kind !== "practice" && record.kind !== "teachback" && graphToolsEnabled(effective)) {
+	// Session-opening retrieval warmup + metacognitive calibration note:
+	const contextNotes: string[] = [];
+	if (record.kind !== "practice" && graphToolsEnabled(effective)) {
 		const userMsgs = record.messages.filter((m) => m.role === "user");
 		if (userMsgs.length === 1) {
 			const first = userMsgs[0]!;
@@ -770,28 +775,34 @@ export async function handleChatInput(
 				: Array.isArray(first.content)
 					? first.content.filter((b) => b.type === "text").map((b) => b.text).join(" ")
 					: "";
-			if (topicText.trim()) {
+			// Skip warmup when the opening message is purely file paths / uploaded problem photos.
+			const proseOnly = topicText.replace(/`[^`]+`/g, " ").trim();
+			if (proseOnly.length >= 6) {
 				try {
-					cachedEpistemic ??= getEpistemicSnapshot().epistemic;
-					const candidates = selectRetrievalWarmupCandidates(topicText, cachedEpistemic, getGraph(stores.graphStore).nodes, 3);
-					warmupContext = formatRetrievalWarmupPrompt(candidates);
+					const snap = loadSnapshot();
+					const candidates = selectRetrievalWarmupCandidates(proseOnly, snap.epistemic, getGraph(stores.graphStore).nodes, 3);
+					const warmup = formatRetrievalWarmupPrompt(candidates);
+					if (warmup) contextNotes.push(warmup);
 				} catch {
 					// Best-effort warmup injection; never block a turn.
 				}
 			}
 		}
+		// Inject concise calibration bias signal when enough calibrated checks exist.
+		try {
+			const cal = loadSnapshot().calibration;
+			if (cal.sampleCount >= 5 && Math.abs(cal.bias) >= 0.12) {
+				contextNotes.push(`## Learner Confidence Calibration\n${cal.summary}`);
+			}
+		} catch {
+			// Best-effort calibration signal.
+		}
 	}
+	const warmupContext = contextNotes.length > 0 ? contextNotes.join("\n\n") : undefined;
 	const turnOpts = warmupContext ? { ...agentOpts, warmupContext } : agentOpts;
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...turnOpts, teaching })
-		: record.kind === "teachback"
-			? createTeachBackAgent(
-					{
-						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore, epistemicOf } } : {}),
-					},
-					turnOpts,
-				)
-			: record.kind === "practice"
+		: record.kind === "practice"
 			? createPracticeAgent(
 					{
 						chatId,
@@ -945,7 +956,7 @@ export async function handleChatInput(
 							const evs = extractPracticeEvidence(chatId, fullMsgs);
 							const last = evs[evs.length - 1];
 							if (last && last.outcome === "solved" && (last.rung === null || last.rung === "R0" || last.rung === "R1")) {
-								creditFlashcardsFromPractice(last.targetIds, last.rung === null ? 4 : 3);
+								void creditFlashcardsFromPractice(last.targetIds, last.rung === null ? 4 : 3);
 							}
 						}
 					} catch {
@@ -990,7 +1001,7 @@ export async function handleChatInput(
 						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
 						if (!spec || !connectionBackgroundAllowed(spec.provider)) return null;
 						let kickEngine: PiEngine;
-						try { kickEngine = piEngineForSpec(spec, true, undefined, retentionForSlot("strong")); } catch { return null; }
+						try { kickEngine = resolveCompactionEngine(spec, fresh.compaction.modelSlot); } catch { return null; }
 						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
 						const freshRecord = stores.chatStore.getChat(chatId);
 						if (!freshRecord) return null;

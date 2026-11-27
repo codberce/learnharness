@@ -70,7 +70,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, EllipsisIcon, GraduationCapIcon, LayersIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, DumbbellIcon, EllipsisIcon, LayersIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import { MenuShell } from "@/components/menu-shell";
 import { TranscriptOutline } from "@/components/transcript-outline";
 import { MakeFlashcardPopover, type MakeFlashcardDraft } from "@/components/make-flashcard-popover";
@@ -637,10 +637,17 @@ export function Chat({
 	// the dock stays mounted (the problem is still active until the agent
 	// concludes).
 	const submitThinking = useCallback(
-		(text: string) => {
+		(text: string, images?: ReadonlyArray<{ type: "image"; data: string; mimeType: string }>) => {
 			const problem = activeProblemRef.current;
 			if (!problem) return;
-			void send({ type: "thinking", problemCallId: problem.toolCallId, text });
+			const occurrence = images?.length ? activeProblemOccurrenceOf(submissionLive.current.nativeMessages) : undefined;
+			void send({
+				type: "thinking",
+				problemCallId: problem.toolCallId,
+				...(occurrence ? { occurrence } : {}),
+				text,
+				...(images?.length ? { images: images.map((img) => ({ ...img })) } : {}),
+			});
 		},
 		[send],
 	);
@@ -749,8 +756,8 @@ export function Chat({
 			return { type: "answer", answer: {
 				...(raw.dontKnow !== undefined ? { dontKnow: raw.dontKnow } : {}), ...(raw.values !== undefined ? { values: raw.values } : {}),
 				...(raw.other !== undefined ? { other: raw.other } : {}), ...(raw.text !== undefined ? { text: raw.text } : {}),
-				...(raw.confidence !== undefined ? { confidence: raw.confidence } : {}), images: [],
-			}, thinking: { text: raw.thinking ?? "", images: [] }, readingThinking: { text: requiresReveal ? readingThinkingRef.current : "", images: [] } };
+				...(raw.confidence !== undefined ? { confidence: raw.confidence } : {}), images: [...(raw.images?.answer ?? [])],
+			}, thinking: { text: raw.thinking ?? "", images: [...(raw.images?.thinking ?? [])] }, readingThinking: { text: requiresReveal ? readingThinkingRef.current : "", images: [] } };
 		}, () => {
 			const now = pendingQuestionOf(submissionLive.current.nativeMessages);
 			return isCurrent() && !busyRef.current && now?.messageId === original.messageId && now.contentIndex === original.contentIndex && now.toolCallId === original.toolCallId && now.tool === original.tool;
@@ -770,11 +777,11 @@ export function Chat({
 		if (!surfaceTarget || !activeProblem || activeProblem.pluginProblem || !occurrence) return;
 		return { type: "thinking", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"], problem: { occurrence, statement: (activeProblem.input as { statement: string }).statement } };
 	};
-	const prepareThinking: PrepareThinkingSubmission = (capture, clear) => {
+	const prepareThinking: PrepareThinkingSubmission = (capture, clear, captureImages) => {
 		const target = thinkingTarget();
 		if (!target || busyRef.current || compacting) return;
 		let captured = "";
-		void runSubmission(target, () => ({ type: "thinking", content: { text: captured = capture(), images: [] } }), () => !busyRef.current && JSON.stringify(activeProblemOccurrenceOf(submissionLive.current.nativeMessages)) === JSON.stringify(target.problem.occurrence), async (prepared, attempt) => {
+		void runSubmission(target, () => ({ type: "thinking", content: { text: captured = capture(), images: [...(captureImages?.() ?? [])] } }), () => !busyRef.current && JSON.stringify(activeProblemOccurrenceOf(submissionLive.current.nativeMessages)) === JSON.stringify(target.problem.occurrence), async (prepared, attempt) => {
 			if (prepared.type !== "thinking") return false;
 			if (!prepared.content.text.trim() && !prepared.content.images.length) throw new Error("Thinking text or images are required. Your input has been kept.");
 			attempt.deliver();
@@ -1959,8 +1966,8 @@ export function Chat({
 					{/* Practice (owner, 2026-10-04): the coverage ring hides —
 				    practice never extracts, so an ever-filling ring with no
 				    run behind it would lie. */}
-					{kind !== "practice" && kind !== "teachback" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
-					{/* Practice / Teach-Back sessions: quiet mode tag instead of phase chip. */}
+					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
+					{/* Practice sessions: quiet mode tag instead of phase chip. */}
 					{kind === "practice" ? (
 						<span
 							data-testid="phase-chip"
@@ -1970,16 +1977,6 @@ export function Chat({
 						>
 							<DumbbellIcon className="size-3" />
 							Practice
-						</span>
-					) : kind === "teachback" ? (
-						<span
-							data-testid="phase-chip"
-							data-phase="teachback"
-							aria-hidden="true"
-							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-emerald-400"
-						>
-							<GraduationCapIcon className="size-3" />
-							Teach-Back
 						</span>
 					) : (
 						<PhaseChip phase={phases.at(-1) ?? "probe"} />
@@ -2036,7 +2033,7 @@ export function Chat({
 									}}
 									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 								>
-									Suggest flashcards…
+									Generate flashcards…
 								</button>
 							)}
 							<button
@@ -2050,19 +2047,6 @@ export function Chat({
 								className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 							>
 								Branch session
-							</button>
-							<div className="my-0.5 border-t border-border/60" aria-hidden="true" />
-							<button
-								type="button"
-								role="menuitem"
-								data-testid="session-menu-review-queue"
-								onClick={() => {
-									setSessionMenuOpen(false);
-									router.push("/?view=dashboard");
-								}}
-								className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-							>
-								Study review queue
 							</button>
 						</MenuShell>
 					)}
@@ -2546,7 +2530,10 @@ export function Chat({
 						const reading = readingThinkingRef.current.trim() || undefined;
 						// The pending-id effect clears this only when the question
 						// actually leaves. An offline preflight keeps the draft visible.
-						const send = () => submitAnswer(pending.tool, pending.toolCallId, reading ? { ...output, readingThinking: reading } : output, pending.key);
+						const occurrence = output.images && Object.values(output.images).some((imgs) => imgs && imgs.length > 0)
+							? { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool }
+							: undefined;
+						const send = () => submitAnswer(pending.tool, pending.toolCallId, reading ? { ...output, readingThinking: reading } : output, pending.key, occurrence);
 						// Never wait for the helper. The server atomically appends new
 						// raw side updates with this main answer.
 						send();
@@ -2861,8 +2848,8 @@ export function DockOverlay({
 	 *  question (the composer is replaced); null in teaching sessions. */
 	practice: { toolCallId: string; input: unknown } | null;
 	pluginPractice?: Omit<PluginProblemDockProps, "expanded" | "onExpand">;
-	/** (commit, text) — the practice dock's two submit lanes. */
-	onSubmitThinking: (text: string) => void;
+	/** (commit, text, images?) — the practice dock's thinking submission lane. */
+	onSubmitThinking: (text: string, images?: ReadonlyArray<{ type: "image"; data: string; mimeType: string }>) => void;
 	/** Teach-phase pending question: arrives collapsed behind the reveal button (W5). */
 	requiresReveal: boolean;
 	/** The reading-thinking draft (owner 2026-10-03) — owned by ChatView so

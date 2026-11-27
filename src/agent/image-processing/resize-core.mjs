@@ -32,7 +32,9 @@ function encodeCandidate(buffer, mimeType) {
  *
  * Strategy for staying under maxBytes:
  * 1. First resize to maxWidth/maxHeight
- * 2. Try PNG first, then JPEG qualities in insertion order (first under cap wins)
+ * 2. Compare PNG and the primary JPEG quality, trying the smaller one first so
+ *    camera photos stay compact JPEG while crisp flat diagrams still keep PNG
+ *    when lossless is smaller
  * 3. If still too large, try the remaining JPEG qualities
  * 4. If still too large, progressively reduce dimensions until 1x1
  */
@@ -75,14 +77,20 @@ export async function resizeImageInProcess(inputBytes, mimeType, options) {
             targetWidth = Math.round((targetWidth * opts.maxHeight) / targetHeight);
             targetHeight = opts.maxHeight;
         }
+        const preferJpeg = format === "jpeg" || format === "jpg";
+        const PNG_SMALL_THRESHOLD = 512 * 1024;
         function tryEncodings(width, height, jpegQualities) {
             const resized = photon.resize(image, width, height, photon.SamplingFilter.Lanczos3);
             try {
-                const candidates = [encodeCandidate(resized.get_bytes(), "image/png")];
-                for (const quality of jpegQualities) {
-                    candidates.push(encodeCandidate(resized.get_bytes_jpeg(quality), "image/jpeg"));
+                const png = encodeCandidate(resized.get_bytes(), "image/png");
+                const jpegs = jpegQualities.map((quality) => encodeCandidate(resized.get_bytes_jpeg(quality), "image/jpeg"));
+                const primaryJpeg = jpegs[0];
+                // Keep lossless PNG first for compact PNG/diagram assets, but always
+                // prefer compact JPEG for JPEG photo inputs or oversized (>512KB) PNGs.
+                if (primaryJpeg && primaryJpeg.encodedSize < png.encodedSize && (preferJpeg || png.encodedSize > PNG_SMALL_THRESHOLD)) {
+                    return [primaryJpeg, png, ...jpegs.slice(1)];
                 }
-                return candidates;
+                return [png, ...jpegs];
             }
             finally {
                 resized.free();

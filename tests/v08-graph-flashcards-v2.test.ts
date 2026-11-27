@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createRequire } from "node:module";
 import { computeLineage, nodesInRect } from "../components/graph-canvas.ts";
-import { computeLensNodeStyle } from "../components/graph-command-drawer.tsx";
 import { isNodeVisible } from "../components/graph-view.tsx";
-import type { NodeEpistemicState, GraphNode } from "../src/core/index.ts";
 
 const require = createRequire(import.meta.url);
 const scheduler = require("../plugins/flashcards/src/scheduler.cjs");
@@ -43,36 +41,6 @@ describe("v0.8 Milestone 5 Graph Command Center & Flashcards v2", () => {
 			isNodeVisible({ name: "Gauss's law", statement: "Flux equals enclosed charge", aliases: [] }, "divergence"),
 			false,
 		);
-	});
-
-	it("computeLensNodeStyle distinguishes retrievability and blast radius visually", () => {
-		const node: GraphNode = {
-			id: "n1",
-			name: "Core axiom",
-			statement: "Fundamental statement",
-			aliases: [],
-			createdAt: "2026-10-01T00:00:00Z",
-			provenance: [],
-		};
-		const fragile: NodeEpistemicState = {
-			nodeId: "n1",
-			name: "Core axiom",
-			status: "fragile",
-			retrievability: 0.4,
-			downstreamCount: 6,
-			sandFoundations: [],
-			blastRadius: 6,
-			premiseLoad: 3,
-			lastSeenAt: null,
-			practiceStats: { attempts: 2, cleanSolves: 0, hintedSolves: 0, misses: 2, lastMissClass: "structural", lastRung: "R2" },
-			flashcardStats: { hasCards: true, cueCount: 1, stability: 2, lapses: 5, due: true, leech: true },
-			teachingStats: { sessionCount: 1, checkPasses: 0, checkMisses: 1 },
-		};
-		const retVisual = computeLensNodeStyle("retrievability", node, fragile, { maxDegree: 4, minCreated: 0, maxCreated: 1 });
-		assert.equal(retVisual.color, "#ef4444");
-		const blastVisual = computeLensNodeStyle("blast", node, fragile, { maxDegree: 4, minCreated: 0, maxCreated: 1 });
-		assert.ok((blastVisual.radiusScale ?? 1) > 1.5);
-		assert.equal(blastVisual.ringColor, "#f59e0b");
 	});
 
 	it("FSRS fuzzing spreads long intervals when enabled and chooseCue penalizes most recently reviewed cue", () => {

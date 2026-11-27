@@ -42,6 +42,7 @@ import {
 	type GraphSettings,
 	type ModelSlot,
 	type ModelSlotName,
+	type QuizMechanics,
 	type RoleModelOverride,
 	type UserSettings,
 } from "./settings.ts";
@@ -88,6 +89,7 @@ export interface EffectiveSettings {
 		/** Prober graph tools (wave 7): passthrough delta as stored —
 		 * absent/undefined enabled = ON; consumers use graphToolsEnabled. */
 		graphTools: { enabled?: boolean };
+		quizzing: QuizMechanics;
 		cadence: "rigorous" | "flow";
 		extractSideChats: boolean;
 	};
@@ -213,6 +215,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			prompts: agent.prompts ?? {},
 			search: agent.search ?? {},
 			graphTools: agent.graphTools ?? {},
+			quizzing: agent.quizzing ?? (agent.tools?.explain === true ? "free" : agent.tools?.explain === false ? "choice" : "mixed"),
 			cadence: agent.cadence ?? "rigorous",
 			extractSideChats: agent.extractSideChats ?? false,
 		},

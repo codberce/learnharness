@@ -18,7 +18,7 @@ export async function POST(req: Request) {
 		const propositionId = typeof body.propositionId === "string" ? body.propositionId : "";
 		const question = typeof body.question === "string" ? body.question : "";
 		const answer = typeof body.answer === "string" ? body.answer : "";
-		const res = mintFlashcardCue({ propositionId, question, answer });
+		const res = await mintFlashcardCue({ propositionId, question, answer });
 		if (!res.ok) return Response.json({ error: res.error }, { status: 400 });
 		return Response.json(res);
 	}
@@ -28,7 +28,7 @@ export async function POST(req: Request) {
 			? body.propositionIds.filter((id): id is string => typeof id === "string")
 			: [];
 		const rating = body.rating === 4 ? 4 : 3;
-		const credited = creditFlashcardsFromPractice(ids, rating);
+		const credited = await creditFlashcardsFromPractice(ids, rating);
 		return Response.json({ ok: true, credited });
 	}
 

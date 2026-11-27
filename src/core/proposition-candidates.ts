@@ -109,6 +109,10 @@ function lightStem(word: string): string {
 	return word;
 }
 
+function foldDiacritics(value: string): string {
+	return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
 function words(text: string): string[] {
 	const normalized = normalizeMathAndLatex(text.normalize("NFKC")).toLowerCase();
 	const raw = (normalized.match(/[\p{L}\p{N}]+/gu) ?? []).filter(
@@ -117,8 +121,14 @@ function words(text: string): string[] {
 	const out: string[] = [];
 	for (const w of raw) {
 		out.push(w);
+		const folded = foldDiacritics(w);
+		if (folded && folded !== w) out.push(folded);
 		const stem = lightStem(w);
-		if (stem !== w) out.push(stem);
+		if (stem !== w) {
+			out.push(stem);
+			const foldedStem = foldDiacritics(stem);
+			if (foldedStem && foldedStem !== stem && foldedStem !== folded) out.push(foldedStem);
+		}
 	}
 	return out;
 }

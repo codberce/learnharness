@@ -353,6 +353,8 @@ export interface DictationSettings {
 	language?: DictationLanguage;
 }
 
+export type QuizMechanics = "choice" | "free" | "mixed";
+
 /** Agent settings — everything about the non-conversation machinery. */
 export interface AgentSettings {
 	/** Maximum simultaneous background-worker model requests (default 8).
@@ -364,6 +366,10 @@ export interface AgentSettings {
 	/** Tool toggles keyed by tool id (absent key = enabled). User-level
 	 *  only — no per-chat override (owner decision 2026-09-19). */
 	tools?: Record<string, boolean>;
+	/** Quizzing mechanic: "choice" (multiple choice), "free" (free recall), or
+	 *  "mixed" (both multiple-choice and free-recall tools armed). Absent falls
+	 *  back to legacy tools.explain when set, else "mixed". */
+	quizzing?: QuizMechanics;
 	/** Search-engine preference (search wave, 2026-09-20). OPTIONAL by
 	 *  owner decision: setting a key auto-activates its engine — the user
 	 *  never chooses an engine to make search work. An explicit choice only
@@ -596,7 +602,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		adaptiveQuestions: true,
 		mdRendering: { headingWeight: 900, boldColor: null, italicColor: null },
 	},
-	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
+	graph: { enabled: true, rendering: true, extractionChunkTokens: 2048 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 };
 
@@ -804,6 +810,7 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 		if (allowJina !== undefined) searchOut.allowJinaFallback = allowJina;
 		if (Object.keys(searchOut).length > 0) out.search = searchOut;
 	}
+	if (raw.quizzing === "choice" || raw.quizzing === "free" || raw.quizzing === "mixed") out.quizzing = raw.quizzing;
 	if (raw.cadence === "rigorous" || raw.cadence === "flow") out.cadence = raw.cadence;
 	const extractSideChats = boolOrDrop(raw.extractSideChats);
 	if (extractSideChats !== undefined) out.extractSideChats = extractSideChats;

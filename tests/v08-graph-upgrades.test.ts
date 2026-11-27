@@ -2,7 +2,6 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createPropositionCandidateSearch } from "../src/core/proposition-candidates.ts";
 import { editGraphNode, mergeGraphNodes, type GraphMutationStore } from "../src/core/graph-mutations.ts";
-import { findCrossSessionBridgeCandidates } from "../src/agent/subagents/bridge-synthesizer.ts";
 import { graphQueryTools, practiceGraphTools } from "../src/agent/tools/graph.ts";
 import { createTeacherTools } from "../src/agent/tools.ts";
 import type { GraphChain, GraphNode, Position } from "../src/core/contracts.ts";
@@ -95,18 +94,6 @@ describe("v0.8 Milestone 4 Graph Tools, Hybrid Deduplication, Mutations & Bridge
 		assert.equal(remainingChains.length, 1, "self-loop dropped, n_b => n_a rewired");
 		assert.deepEqual(remainingChains[0]!.premises, ["n_b"]);
 		assert.equal(remainingChains[0]!.conclusion, "n_a");
-	});
-
-	it("findCrossSessionBridgeCandidates discovers unlinked cross-session pairs and skips same-session pairs", () => {
-		const nodes: GraphNode[] = [
-			{ id: "n_1", name: "Hermitian operator", statement: "Hermitian operators have real eigenvalues.", aliases: [], createdAt: "2026-11-24T00:00:00Z", provenance: [{ chatId: "chat_qm", messageId: "m1" }] },
-			{ id: "n_2", name: "Spectral theorem", statement: "Self-adjoint Hermitian matrices have real eigenvalues and orthogonal eigenvectors.", aliases: [], createdAt: "2026-11-24T00:00:00Z", provenance: [{ chatId: "chat_linalg", messageId: "m2" }] },
-			{ id: "n_3", name: "QM corollary", statement: "Eigenvalues of observables are real.", aliases: [], createdAt: "2026-11-24T00:00:00Z", provenance: [{ chatId: "chat_qm", messageId: "m3" }] },
-		];
-		const pairs = findCrossSessionBridgeCandidates(nodes, [], 5);
-		assert.ok(pairs.length >= 1);
-		assert.ok(pairs.some((p) => (p.sourceNode.id === "n_1" && p.targetNode.id === "n_2") || (p.sourceNode.id === "n_2" && p.targetNode.id === "n_1")));
-		assert.ok(pairs.every((p) => p.sourceNode.birthSession !== p.targetNode.birthSession));
 	});
 
 	it("Teacher receives read-only graph tools and Practitioner list_propositions returns full statements + chains", async () => {

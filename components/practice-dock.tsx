@@ -2,7 +2,7 @@
 
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ViewReaderRef } from "./session-view-readers";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, ImagePlusIcon, XIcon } from "lucide-react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
@@ -11,6 +11,7 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
+import { normalizeImageFiles, type CapturedImage } from "@/lib/image-capture";
 import { cn } from "@/lib/utils";
 
 /**
@@ -43,8 +44,8 @@ export interface PracticeDockProps {
 	/** Collapse state, owned by the DockOverlay. */
 	expanded: boolean;
 	onExpand: () => void;
-	/** text — POST {type:"thinking"} (one lane; the register is read from the text). */
-	onSubmit: (text: string) => void;
+	/** text + optional work photos — POST {type:"thinking"} (one lane; the register is read from the text). */
+	onSubmit: (text: string, images?: CapturedImage[]) => void;
 	onPrepareSubmission?: PrepareThinkingSubmission;
 	/** Host-owned alternative editor. The native statement/thinking/controls stay shared. */
 	customInput?: {
@@ -69,6 +70,21 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 	const controller = useOptionalInteractionLayers();
 	const rootRef = useRef<HTMLElement>(null);
 	const [nativeThinking, setNativeThinking] = useState("");
+	const [dockImages, setDockImages] = useState<CapturedImage[]>([]);
+	const dockImagesRef = useRef<CapturedImage[]>(dockImages);
+	dockImagesRef.current = dockImages;
+	const photoInputRef = useRef<HTMLInputElement>(null);
+	const handleImageFiles = async (files: FileList | File[] | null) => {
+		if (!files || files.length === 0) return;
+		const normalized = await normalizeImageFiles(files, dockImagesRef.current.length);
+		if (normalized.length > 0) {
+			setDockImages((prev) => {
+				const next = [...prev, ...normalized].slice(0, 6);
+				dockImagesRef.current = next;
+				return next;
+			});
+		}
+	};
 	const custom = useRef(customInput); custom.current = customInput;
 	const thinking = customInput ? customInput.thinking : nativeThinking;
 	const setThinking = (value: string) => { if (custom.current) custom.current.onThinkingChange(value); else setNativeThinking(value); };
@@ -101,18 +117,33 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 		if (compactionRunning || preparing) return;
 		const prepare = customInput?.prepare ?? onPrepareSubmission;
 		if (prepare) {
-			if (customInput ? !customInput.ready : (!thinkingRef.current.trim() && !hasPendingInput)) return;
+			if (customInput ? !customInput.ready : (!thinkingRef.current.trim() && !hasPendingInput && dockImagesRef.current.length === 0)) return;
 			let capturedRevision = editRevision.current;
-			prepare(() => { capturedRevision = editRevision.current; return customInput ? thinkingRef.current : thinkingRef.current.trim(); }, captured => {
-				if (editRevision.current === capturedRevision && (customInput ? thinkingRef.current : thinkingRef.current.trim()) === captured) { thinkingRef.current = ""; setThinking(""); }
-			});
+			const capturedImages = customInput ? [] : [...dockImagesRef.current];
+			prepare(
+				() => { capturedRevision = editRevision.current; return customInput ? thinkingRef.current : thinkingRef.current.trim(); },
+				captured => {
+					if (editRevision.current === capturedRevision && (customInput ? thinkingRef.current : thinkingRef.current.trim()) === captured) {
+						thinkingRef.current = "";
+						setThinking("");
+					}
+					if (!customInput && capturedImages.length > 0) {
+						dockImagesRef.current = [];
+						setDockImages([]);
+					}
+				},
+				customInput ? undefined : () => capturedImages,
+			);
 			return;
 		}
 		const text = thinkingRef.current.trim();
-		if (text.length === 0) return;
+		const images = dockImagesRef.current;
+		if (text.length === 0 && images.length === 0) return;
 		thinkingRef.current = "";
 		setThinking("");
-		onSubmit(text);
+		dockImagesRef.current = [];
+		setDockImages([]);
+		onSubmit(text, images.length > 0 ? images : undefined);
 	};
 
 	/* ENTER SUBMITS FROM ANYWHERE (owner round 6, 2026-10-05): dictation
@@ -160,10 +191,46 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 			<div
 				data-testid="practice-thinking-field"
 				className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
+				onPaste={(e) => {
+					if (customInput) return;
+					const imageFiles = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
+					if (imageFiles.length > 0) {
+						e.preventDefault();
+						void handleImageFiles(imageFiles);
+					}
+				}}
 			>
 				<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 					YOUR THINKING
 				</div>
+				{!customInput && dockImages.length > 0 && (
+					<div className="flex flex-wrap gap-1.5 px-2.5 pt-1.5" data-testid="practice-dock-images">
+						{dockImages.map((img, idx) => (
+							<div key={idx} className="relative">
+								{/* eslint-disable-next-line @next/next/no-img-element */}
+								<img
+									src={`data:${img.mimeType};base64,${img.data}`}
+									alt={`Attached work photo ${idx + 1}`}
+									className="size-12 rounded-md border object-cover"
+								/>
+								<button
+									type="button"
+									aria-label="Remove photo"
+									onClick={() => {
+										setDockImages((prev) => {
+											const next = prev.filter((_, i) => i !== idx);
+											dockImagesRef.current = next;
+											return next;
+										});
+									}}
+									className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full border bg-card text-foreground shadow-xs hover:bg-accent"
+								>
+									<XIcon className="size-2.5" />
+								</button>
+							</div>
+						))}
+					</div>
+				)}
 				<PathInput
 					value={thinking}
 					onValueChange={(value) => {
@@ -198,13 +265,41 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				    one p-1 row. Corner radii concentric: shell 16 − m-1.5 (6) =
 				    field 10 − p-1 (4) = button 6. */}
 				<div className="flex items-center justify-between gap-2 p-1">
-					<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-						{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
-					</span>
+					<div className="flex items-center gap-1.5">
+						{!customInput && (
+							<>
+								<input
+									ref={photoInputRef}
+									type="file"
+									accept="image/*"
+									multiple
+									className="hidden"
+									onChange={(e) => {
+										void handleImageFiles(e.target.files);
+										e.target.value = "";
+									}}
+								/>
+								<button
+									type="button"
+									aria-label="Upload photo of work"
+									title="Upload photo of work"
+									data-testid="practice-photo-upload"
+									disabled={compactionRunning || preparing}
+									onClick={() => photoInputRef.current?.click()}
+									className="flex size-8 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+								>
+									<ImagePlusIcon className="size-4" />
+								</button>
+							</>
+						)}
+						<span aria-hidden className="pl-0.5 text-xs text-muted-foreground">
+							{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+						</span>
+					</div>
 					<Button
 						type="button"
 						data-testid="practice-send"
-						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput)) || compactionRunning || preparing}
+						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput && dockImages.length === 0)) || compactionRunning || preparing}
 						onClick={() => submit()}
 						className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
 					>

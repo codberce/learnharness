@@ -38,15 +38,31 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	// Snapshot bytes have a session-scoped endpoint; do not resend the whole image pool on every poll.
 	const { imageSnapshots: _imageSnapshots, ...record } = chat;
 	const afterMessageId = new URL(req.url).searchParams.get("after")?.trim();
-	let messages = chat.messages;
+	let rawMessages = chat.messages;
 	let deltaMeta: { delta: true; totalMessages: number; afterMessageId: string } | undefined;
 	if (afterMessageId) {
 		const idx = chat.messages.findIndex((m) => (m as { id?: string }).id === afterMessageId);
 		if (idx >= 0) {
-			messages = chat.messages.slice(idx + 1);
+			rawMessages = chat.messages.slice(idx + 1);
 			deltaMeta = { delta: true, totalMessages: chat.messages.length, afterMessageId };
 		}
 	}
+	// Tool-result image blocks (e.g. `read` on learner photos) are model-facing
+	// only — the UI renders `details` / `SubmittedImages` / `ImageCard` instead.
+	// Strip their raw base64 payloads on the wire so multi-photo sessions stay
+	// kilobyte-sized over mobile/remote links without touching the disk record.
+	const messages = rawMessages.map((m) => {
+		if (m.role !== "toolResult" || !Array.isArray(m.content)) return m;
+		if (!m.content.some((block) => block.type === "image" && typeof block.data === "string" && block.data.length > 0)) {
+			return m;
+		}
+		return {
+			...m,
+			content: m.content.map((block) =>
+				block.type === "image" ? { ...block, data: "" } : block,
+			),
+		};
+	});
 	return Response.json({
 		...record,
 		messages,

@@ -23,6 +23,7 @@ import {
 import { HostDialog } from "@/components/host-dialog";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { usePlugins } from "@/components/plugins";
+import { stashOpeningPrompt } from "@/components/opening-prompt";
 import type { ChatListItem } from "@/src/core";
 import { cn } from "@/lib/utils";
 
@@ -267,8 +268,8 @@ export function CommandPalette() {
 							{
 								id: "action:suggest-cards",
 								group: "Actions" as const,
-								title: "Suggest flashcards from session",
-								subtitle: "Draft Q/A cards from extracted concepts, checks, and definitions",
+								title: "Generate flashcards from session",
+								subtitle: "Generate graph-linked retrieval cues for this session's concepts",
 								icon: <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" />,
 								run: () => {
 									close();
@@ -347,13 +348,37 @@ export function CommandPalette() {
 					]
 				: []),
 			{
-				id: "action:review-queue",
+				id: "action:daily-practice",
 				group: "Actions",
-				title: "Study review queue",
+				title: "Start daily adaptive practice",
+				subtitle: "Practice high-priority fragile, decaying, and newly learned concepts",
 				icon: <ListChecksIcon className="size-3.5 shrink-0 text-muted-foreground" />,
 				run: () => {
 					close();
-					router.push("/?view=dashboard");
+					void fetch("/api/practice/daily-queue", {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({ limit: 8 }),
+					})
+						.then((res) => (res.ok ? (res.json() as Promise<{ id?: string }>) : null))
+						.then((data) => {
+							if (data?.id) {
+								stashOpeningPrompt(data.id, "Start practice.");
+								router.push(`/chat/${data.id}`);
+							}
+						})
+						.catch(() => {});
+				},
+			},
+			{
+				id: "action:export-backup",
+				group: "Actions",
+				title: "Export full backup (.zip)",
+				subtitle: "Download chats, knowledge graph, and flashcards backup bundle",
+				icon: <ArchiveIcon className="size-3.5 shrink-0 text-muted-foreground" />,
+				run: () => {
+					close();
+					window.location.href = "/api/export/bundle";
 				},
 			},
 			{

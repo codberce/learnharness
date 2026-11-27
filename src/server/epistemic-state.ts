@@ -3,14 +3,14 @@
  *
  * Joins:
  *   - Objective knowledge graph (stores.graphStore)
- *   - Teaching & Practice session records (stores.chatStore)
- *   - Flashcards FSRS-6 plugin records (read-only by default, with explicit
- *     closed-loop bridge helpers for Practice -> FSRS credit and cue minting)
+ *   - Teaching & Practice session records (stores.chatStore, mtime-cached)
+ *   - Flashcards FSRS-6 plugin records (read-only snapshot; all mutations route
+ *     through the Flashcards plugin's own RPC handlers so its in-memory store
+ *     remains the single writer and never clobbers external updates)
  */
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { randomUUID } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { getGraph } from "../core/graph.ts";
 import {
@@ -28,21 +28,22 @@ import {
 	type CalibrationProfile,
 	type CalibrationSample,
 } from "../core/calibration.ts";
-import { emit } from "../core/events.ts";
-import { writeFileAtomicSync } from "../store/atomic-write.ts";
+import { getPluginHost } from "./plugins.ts";
 import { stores } from "./stores.ts";
 
 interface RawFlashcardsFile {
 	version: number;
 	revision: number;
 	settings?: { retention?: number; dayStart?: number };
-	decks: Array<{ id: string; name: string; sourceId?: string | null; propositionIds: string[] }>;
+	decks: Array<{ id: string; name: string; sourceId?: string | null; newLimit?: number; propositionIds: string[] }>;
 	propositions: Record<
 		string,
 		{
 			id: string;
+			origin?: string;
 			version?: number;
 			suspended?: boolean;
+			buriedUntilDay?: string;
 			schedule?: {
 				stability?: number;
 				difficulty?: number;
@@ -63,8 +64,23 @@ interface RawFlashcardsFile {
 			snapshot?: { name?: string; statement?: string };
 		}
 	>;
-	reviews?: Array<Record<string, unknown>>;
+	reviews?: Array<{ introduced?: boolean; at?: number; deckIds?: string[] }>;
 	batches?: Array<Record<string, unknown>>;
+}
+
+interface CachedChatEvidence {
+	mtimeMs: number;
+	kind: string;
+	practice: PracticeEvidence[];
+	checks: TeachingCheckEvidence[];
+	calibration: CalibrationSample[];
+}
+
+const g = globalThis as typeof globalThis & {
+	__lhEpistemicChatCache?: Map<string, CachedChatEvidence>;
+};
+function chatEvidenceCache(): Map<string, CachedChatEvidence> {
+	return (g.__lhEpistemicChatCache ??= new Map());
 }
 
 function locateFlashcardsFile(): string | null {
@@ -90,6 +106,71 @@ function readFlashcardsRaw(): { file: string; data: RawFlashcardsFile } | null {
 	}
 }
 
+function studyDayKey(now: number, dayStart: number): { day: string; start: number; end: number } {
+	const d = new Date(now);
+	const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), dayStart, 0, 0, 0);
+	if (now < start.getTime()) start.setDate(start.getDate() - 1);
+	const end = new Date(start);
+	end.setDate(end.getDate() + 1);
+	const key = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`;
+	return { day: key, start: start.getTime(), end: end.getTime() };
+}
+
+/** Count all flashcards ready to review right now across every deck (due reviews +
+ *  available daily new introductions up to each deck's `newLimit`). */
+export function readFlashcardReadyCount(now = Date.now(), liveGraphIds?: ReadonlySet<string>): number {
+	const found = readFlashcardsRaw();
+	if (!found) return 0;
+	const data = found.data;
+	const dayStart = typeof data.settings?.dayStart === "number" ? data.settings.dayStart : 4;
+	const { day, start, end } = studyDayKey(now, dayStart);
+	const decks = Array.isArray(data.decks) ? data.decks : [];
+	if (decks.length === 0) return 0;
+
+	const newUsed: Record<string, number> = {};
+	for (const d of decks) newUsed[d.id] = 0;
+	for (const r of data.reviews ?? []) {
+		if (r?.introduced && typeof r.at === "number" && r.at >= start && r.at < end) {
+			for (const did of r.deckIds ?? []) {
+				if (did in newUsed) newUsed[did] = (newUsed[did] ?? 0) + 1;
+			}
+		}
+	}
+
+	const isLiveProp = (p: RawFlashcardsFile["propositions"][string]): boolean => {
+		if (p.origin === "file" || p.origin === "manual") return true;
+		return liveGraphIds ? liveGraphIds.has(p.id) : true;
+	};
+
+	const seenDue = new Set<string>();
+	const seenNew = new Set<string>();
+	const simUsed = { ...newUsed };
+
+	for (const d of decks) {
+		const limit = typeof d.newLimit === "number" && Number.isFinite(d.newLimit) ? d.newLimit : 20;
+		for (const pid of d.propositionIds ?? []) {
+			const p = data.propositions[pid];
+			if (!p || p.suspended || p.buriedUntilDay === day || !isLiveProp(p)) continue;
+			const hasCue = (p.cues ?? []).some((c) => !c.deleted);
+			if (!hasCue) continue;
+			const st = p.schedule?.state ?? 0;
+			const due = p.schedule?.due ?? 0;
+			if (st !== 0) {
+				const isDue = st === 2 ? due < end : due <= now;
+				if (isDue) seenDue.add(pid);
+			} else if (!seenNew.has(pid) && (simUsed[d.id] ?? 0) < limit) {
+				seenNew.add(pid);
+				for (const other of decks) {
+					if (other.propositionIds?.includes(pid)) {
+						simUsed[other.id] = (simUsed[other.id] ?? 0) + 1;
+					}
+				}
+			}
+		}
+	}
+	return seenDue.size + seenNew.size;
+}
+
 export function readFlashcardSchedules(): Map<string, FlashcardScheduleSnapshot> {
 	const map = new Map<string, FlashcardScheduleSnapshot>();
 	const found = readFlashcardsRaw();
@@ -113,26 +194,58 @@ export function readFlashcardSchedules(): Map<string, FlashcardScheduleSnapshot>
 	return map;
 }
 
+function readChatEvidenceCached(chatId: string): CachedChatEvidence | null {
+	const cache = chatEvidenceCache();
+	const filePath = path.join(/* turbopackIgnore: true */ PATHS.chats, `${chatId}.json`);
+	let mtimeMs = -1;
+	try {
+		mtimeMs = fs.statSync(filePath).mtimeMs;
+	} catch {
+		// Fall back to direct store read when chatStore is custom/in-memory (tests)
+	}
+	const cached = cache.get(chatId);
+	if (cached && mtimeMs > 0 && Math.abs(cached.mtimeMs - mtimeMs) <= 0.5) {
+		return cached;
+	}
+	const rec = stores.chatStore.getChat(chatId);
+	if (!rec) {
+		cache.delete(chatId);
+		return null;
+	}
+	const kind = rec.kind ?? "teach";
+	const entry: CachedChatEvidence = {
+		mtimeMs: mtimeMs > 0 ? mtimeMs : Date.now(),
+		kind,
+		practice: kind === "practice" ? extractPracticeEvidence(rec.id, rec.messages) : [],
+		checks: kind === "practice" ? [] : extractTeachingChecks(rec.id, rec.messages),
+		calibration: kind === "practice" ? [] : extractCalibrationSamples(rec.messages),
+	};
+	if (mtimeMs > 0) cache.set(chatId, entry);
+	return entry;
+}
+
 export function getEpistemicSnapshot(now = Date.now()): {
 	epistemic: EpistemicSnapshot;
 	calibration: CalibrationProfile;
 } {
 	const graph = getGraph(stores.graphStore);
 	const summaries = stores.chatStore.listChats();
+	const liveChatIds = new Set(summaries.map((s) => s.id));
+	const cache = chatEvidenceCache();
+	for (const id of cache.keys()) {
+		if (!liveChatIds.has(id)) cache.delete(id);
+	}
+
 	const practice: PracticeEvidence[] = [];
 	const teachingChecksByChat = new Map<string, TeachingCheckEvidence[]>();
 	const calibrationSamples: CalibrationSample[] = [];
 
 	for (const s of summaries) {
-		const rec = stores.chatStore.getChat(s.id);
-		if (!rec) continue;
-		if (rec.kind === "practice") {
-			practice.push(...extractPracticeEvidence(rec.id, rec.messages));
-		} else {
-			const checks = extractTeachingChecks(rec.id, rec.messages);
-			if (checks.length > 0) teachingChecksByChat.set(rec.id, checks);
-			calibrationSamples.push(...extractCalibrationSamples(rec.messages));
-		}
+		const ev = readChatEvidenceCached(s.id);
+		if (!ev) continue;
+		if (ev.practice.length > 0) practice.push(...ev.practice);
+		if (ev.checks.length > 0) teachingChecksByChat.set(s.id, ev.checks);
+		if (ev.calibration.length > 0) calibrationSamples.push(...ev.calibration);
 	}
 
 	const flashcards = readFlashcardSchedules();
@@ -144,69 +257,40 @@ export function getEpistemicSnapshot(now = Date.now()): {
 		flashcards,
 		now,
 	});
+	const liveGraphIds = new Set(graph.nodes.map((n) => n.id));
+	epistemic.readyFlashcardsCount = readFlashcardReadyCount(now, liveGraphIds);
 	const calibration = computeCalibrationProfile(calibrationSamples);
 	return { epistemic, calibration };
 }
 
 /** Closed-loop credit: when Practice concludes cleanly (solved, rung null/R0/R1),
- *  gently advance any matching Flashcards proposition's due schedule so the
- *  learner does not waste time reviewing a fact they just deployed cold under load. */
-export function creditFlashcardsFromPractice(
+ *  gently advance matching Flashcards propositions through the Flashcards plugin's
+ *  single in-memory store so external writes never race or get clobbered. */
+export async function creditFlashcardsFromPractice(
 	propositionIds: readonly string[],
 	rating: 3 | 4 = 3,
-	now = Date.now(),
-): number {
-	const found = readFlashcardsRaw();
-	if (!found || propositionIds.length === 0) return 0;
-	let credited = 0;
-	for (const id of propositionIds) {
-		const prop = found.data.propositions[id];
-		if (!prop || prop.suspended || !prop.schedule) continue;
-		const s = prop.schedule;
-		const prevStability = typeof s.stability === "number" && s.stability > 0 ? s.stability : 2.3;
-		const multiplier = rating === 4 ? 2.2 : 1.7;
-		const nextStability = Number(Math.min(3650, prevStability * multiplier).toFixed(4));
-		const nextDays = Math.max(1, Math.round(nextStability));
-		const before = { ...s };
-		prop.schedule = {
-			...s,
-			stability: nextStability,
-			reps: (s.reps ?? 0) + 1,
-			state: 2,
-			last_review: now,
-			due: now + nextDays * 86_400_000,
-			scheduled_days: nextDays,
-		} as typeof prop.schedule;
-		prop.version = (prop.version ?? 0) + 1;
-		found.data.reviews ??= [];
-		found.data.reviews.push({
-			id: randomUUID(),
-			propositionId: id,
-			cueId: prop.cues?.[0]?.id ?? "practice-credit",
+): Promise<number> {
+	if (propositionIds.length === 0) return 0;
+	try {
+		const host = await getPluginHost();
+		const res = (await host.call("flashcards", "credit-practice", {
+			propositionIds: [...propositionIds],
 			rating,
-			at: now,
-			source: "practice-credit",
-			before,
-			after: prop.schedule,
-		});
-		credited++;
+		})) as { credited?: number } | undefined;
+		return typeof res?.credited === "number" ? res.credited : 0;
+	} catch {
+		// Flashcards plugin disabled or unavailable — best-effort bridge.
+		return 0;
 	}
-	if (credited > 0) {
-		found.data.revision = (found.data.revision ?? 0) + 1;
-		writeFileAtomicSync(found.file, JSON.stringify(found.data), { allowInPlaceFallback: true });
-		emit("plugin-message", { pluginId: "flashcards", topic: "state-changed", data: { reason: "practice-credit", credited } });
-	}
-	return credited;
 }
 
-/** Closed-loop cue minting: add a new Flashcards retrieval cue directly from
- *  a Practice `cue` miss (or Graph detail drawer), creating the proposition
- *  entry and deck membership cleanly if absent. */
-export function mintFlashcardCue(params: {
+/** Closed-loop cue minting: add a new Flashcards retrieval cue directly through
+ *  the Flashcards plugin's own store so deck limits and schedules stay valid. */
+export async function mintFlashcardCue(params: {
 	propositionId: string;
 	question: string;
 	answer: string;
-}): { ok: true; cueId: string; deckId: string } | { ok: false; error: string } {
+}): Promise<{ ok: true; cueId: string; deckId: string } | { ok: false; error: string }> {
 	const question = params.question.trim();
 	const answer = params.answer.trim();
 	if (!question || !answer) return { ok: false, error: "Question and answer are required" };
@@ -215,52 +299,22 @@ export function mintFlashcardCue(params: {
 	const node = graph.nodes.find((n) => n.id === params.propositionId);
 	if (!node) return { ok: false, error: `Unknown proposition: ${params.propositionId}` };
 
-	const defaultFile = path.join(/* turbopackIgnore: true */ PATHS.data, "core-plugin-data", "flashcards", "flashcards.json");
-	const found = readFlashcardsRaw();
-	const file = found?.file ?? defaultFile;
-	const data: RawFlashcardsFile = found?.data ?? {
-		version: 1,
-		revision: 0,
-		settings: { retention: 0.9, dayStart: 4 },
-		decks: [],
-		propositions: {},
-		reviews: [],
-		batches: [],
-	};
-
 	const birthSourceId = node.provenance[0]?.chatId ?? "unassigned";
-	let deck = data.decks.find((d) => d.sourceId === birthSourceId);
-	if (!deck) {
-		const chatTitle = stores.chatStore.getChat(birthSourceId)?.title ?? "Practice Cues";
-		deck = {
-			id: `deck_${randomUUID().slice(0, 8)}`,
-			name: chatTitle,
-			sourceId: birthSourceId,
-			propositionIds: [],
-		};
-		data.decks.push(deck);
-	}
-	if (!deck.propositionIds.includes(node.id)) deck.propositionIds.push(node.id);
+	const deckName = stores.chatStore.getChat(birthSourceId)?.title ?? "Practice Cues";
 
-	const cueId = `cue_${randomUUID().slice(0, 8)}`;
-	const now = Date.now();
-	const existing = data.propositions[node.id];
-	if (existing) {
-		existing.cues = [...(existing.cues ?? []), { id: cueId, question, answer, latestRating: null, lastReviewedAt: null }];
-		existing.version = (existing.version ?? 0) + 1;
-	} else {
-		data.propositions[node.id] = {
-			id: node.id,
-			version: 1,
-			schedule: { due: now, stability: 0, difficulty: 0, reps: 0, lapses: 0, state: 0, last_review: null },
-			cues: [{ id: cueId, question, answer, latestRating: null, lastReviewedAt: null }],
-			snapshot: { name: node.name, statement: node.statement },
-		};
+	try {
+		const host = await getPluginHost();
+		const res = (await host.call("flashcards", "mint-cue", {
+			propositionId: node.id,
+			question,
+			answer,
+			deckName,
+		})) as { ok?: boolean; cueId?: string; deckId?: string } | undefined;
+		if (res?.ok && res.cueId && res.deckId) {
+			return { ok: true, cueId: res.cueId, deckId: res.deckId };
+		}
+		return { ok: false, error: "Flashcards plugin did not confirm cue creation." };
+	} catch (err) {
+		return { ok: false, error: err instanceof Error ? err.message : "Flashcards plugin is unavailable." };
 	}
-
-	data.revision = (data.revision ?? 0) + 1;
-	fs.mkdirSync(path.dirname(file), { recursive: true });
-	writeFileAtomicSync(file, JSON.stringify(data), { allowInPlaceFallback: true });
-	emit("plugin-message", { pluginId: "flashcards", topic: "state-changed", data: { reason: "cue-minted", propositionId: node.id, cueId } });
-	return { ok: true, cueId, deckId: deck.id };
 }

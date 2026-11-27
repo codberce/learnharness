@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
-import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
+import { ArrowDownIcon, ChevronRightIcon, ImagePlusIcon, PlayIcon, XIcon } from "lucide-react";
+import { normalizeImageFiles, type CapturedImage } from "@/lib/image-capture";
 import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
@@ -463,6 +464,21 @@ function QuestionDockForm({
 	const [thinking, setThinking] = useState(initialDraft?.thinking ?? "");
 	const [other, setOther] = useState(initialDraft?.other ?? "");
 	const [text, setText] = useState(initialDraft?.text ?? "");
+	const [dockImages, setDockImages] = useState<CapturedImage[]>([]);
+	const dockImagesRef = useRef<CapturedImage[]>(dockImages);
+	dockImagesRef.current = dockImages;
+	const photoInputRef = useRef<HTMLInputElement>(null);
+	const handleImageFiles = async (files: FileList | File[] | null) => {
+		if (!files || files.length === 0) return;
+		const normalized = await normalizeImageFiles(files, dockImagesRef.current.length);
+		if (normalized.length > 0) {
+			setDockImages((prev) => {
+				const next = [...prev, ...normalized].slice(0, 6);
+				dockImagesRef.current = next;
+				return next;
+			});
+		}
+	};
 	// Mirrors the working out for the side thread (nudges respond to it).
 	useEffect(() => {
 		if (workingRef) workingRef.current = (qd.mode === "text" ? text : thinking).trim();
@@ -514,7 +530,7 @@ function QuestionDockForm({
 
 	const nativeCanSubmit =
 		qd.mode === "text"
-			? text.trim().length > 0
+			? text.trim().length > 0 || dockImages.length > 0
 			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
 
 	const canSubmit = nativeCanSubmit || hasPendingInput?.(qd) === true;
@@ -562,6 +578,9 @@ function QuestionDockForm({
 			other: sel.otherSelected ? other : undefined,
 			text: qd.mode === "text" ? answerTextRef.current : undefined,
 			thinking: qd.mode !== "text" ? thinkingTextRef.current.trim() || undefined : undefined,
+			...(dockImagesRef.current.length > 0
+				? { images: qd.mode === "text" ? { answer: [...dockImagesRef.current] } : { thinking: [...dockImagesRef.current] } }
+				: {}),
 			// Always sent on quiz answers (owner: 50 must mean 50, never
 			// "untouched"); buildAnswer drops it on "I don't know".
 			confidence: kind === "quiz" ? CONFIDENCE_STOPS[confIdx] : undefined,
@@ -1127,10 +1146,45 @@ function QuestionDockForm({
 				<div
 					data-testid={qd.mode === "text" ? "answer-field" : "thinking-field"}
 					className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
+					onPaste={(e) => {
+						const imageFiles = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
+						if (imageFiles.length > 0) {
+							e.preventDefault();
+							void handleImageFiles(imageFiles);
+						}
+					}}
 				>
 					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 						{qd.mode === "text" ? "Your answer" : "YOUR THINKING"}
 					</div>
+					{dockImages.length > 0 && (
+						<div className="flex flex-wrap gap-1.5 px-2.5 pt-1.5" data-testid="question-dock-images">
+							{dockImages.map((img, idx) => (
+								<div key={idx} className="relative">
+									{/* eslint-disable-next-line @next/next/no-img-element */}
+									<img
+										src={`data:${img.mimeType};base64,${img.data}`}
+										alt={`Attached work photo ${idx + 1}`}
+										className="size-12 rounded-md border object-cover"
+									/>
+									<button
+										type="button"
+										aria-label="Remove photo"
+										onClick={() => {
+											setDockImages((prev) => {
+												const next = prev.filter((_, i) => i !== idx);
+												dockImagesRef.current = next;
+												return next;
+											});
+										}}
+										className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full border bg-card text-foreground shadow-xs hover:bg-accent"
+									>
+										<XIcon className="size-2.5" />
+									</button>
+								</div>
+							))}
+						</div>
+					)}
 					{qd.mode === "text" ? (
 						<PathInput
 							value={text}
@@ -1198,9 +1252,33 @@ function QuestionDockForm({
 						/>
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
-						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
+						<div className="flex items-center gap-1.5">
+							<input
+								ref={photoInputRef}
+								type="file"
+								accept="image/*"
+								multiple
+								className="hidden"
+								onChange={(e) => {
+									void handleImageFiles(e.target.files);
+									e.target.value = "";
+								}}
+							/>
+							<button
+								type="button"
+								aria-label="Upload photo of work"
+								title="Upload photo of work"
+								data-testid="question-photo-upload"
+								disabled={compactionRunning || preparing}
+								onClick={() => photoInputRef.current?.click()}
+								className="flex size-8 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+							>
+								<ImagePlusIcon className="size-4" />
+							</button>
+							<span aria-hidden className="pl-0.5 text-xs text-muted-foreground">
 								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
-						</span>
+							</span>
+						</div>
 						<Button
 							type="submit"
 							disabled={!canSubmit || compactionRunning || preparing}

@@ -83,16 +83,18 @@ function asRecord(body: unknown): Record<string, unknown> | null {
 	return body as Record<string, unknown>;
 }
 
-/** general: { autoUpdate?: boolean } */
+/** general: { autoUpdate?, nativeTabNavigation?, enterSubmitsThinking?, ttsEnabled? } */
 export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	const settings: GeneralSettings = {};
-	if (raw.autoUpdate !== undefined) {
-		if (typeof raw.autoUpdate !== "boolean") {
-			return { ok: false, error: "autoUpdate must be a boolean" };
+	for (const key of ["autoUpdate", "nativeTabNavigation", "enterSubmitsThinking", "ttsEnabled"] as const) {
+		if (raw[key] !== undefined) {
+			if (typeof raw[key] !== "boolean") {
+				return { ok: false, error: `${key} must be a boolean` };
+			}
+			settings[key] = raw[key];
 		}
-		settings.autoUpdate = raw.autoUpdate;
 	}
 	return { ok: true, settings };
 }
@@ -199,12 +201,32 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 	if (raw.search !== undefined) {
 		const search = asRecord(raw.search);
 		if (!search) return { ok: false, error: "search must be an object" };
+		const parsedSearch: NonNullable<AgentSettings["search"]> = {};
 		if (search.engine !== undefined) {
 			if (!isSearchEngineId(search.engine)) {
 				return { ok: false, error: `search.engine must be ${SEARCH_ENGINES.map((engine) => `"${engine.id}"`).join(", ")}` };
 			}
-			settings.search = { engine: search.engine };
+			parsedSearch.engine = search.engine;
 		}
+		if (search.allowJinaFallback !== undefined) {
+			if (typeof search.allowJinaFallback !== "boolean") {
+				return { ok: false, error: "search.allowJinaFallback must be a boolean" };
+			}
+			parsedSearch.allowJinaFallback = search.allowJinaFallback;
+		}
+		if (Object.keys(parsedSearch).length > 0) settings.search = parsedSearch;
+	}
+	if (raw.quizzing !== undefined) {
+		if (raw.quizzing !== "choice" && raw.quizzing !== "free" && raw.quizzing !== "mixed") {
+			return { ok: false, error: 'quizzing must be "choice", "free", or "mixed"' };
+		}
+		settings.quizzing = raw.quizzing;
+	}
+	if (raw.cadence !== undefined) {
+		if (raw.cadence !== "rigorous" && raw.cadence !== "flow") {
+			return { ok: false, error: 'cadence must be "rigorous" or "flow"' };
+		}
+		settings.cadence = raw.cadence;
 	}
 	// Prober graph tools (wave 7, owner ruling 2026-09-23): an agent-section
 	// subsection, not a tool-toggles key — the mechanism is agent capability
@@ -443,6 +465,12 @@ export function parseCompactionSettingsBody(body: unknown): SettingsBodyResult<C
 			return { ok: false, error: "includeReasoning must be true or false" };
 		}
 		settings.includeReasoning = raw.includeReasoning;
+	}
+	if (raw.modelSlot !== undefined) {
+		if (raw.modelSlot !== "session" && raw.modelSlot !== "cheap") {
+			return { ok: false, error: 'modelSlot must be "session" or "cheap"' };
+		}
+		settings.modelSlot = raw.modelSlot;
 	}
 	if (raw.thresholdTokens !== undefined) {
 		if (typeof raw.thresholdTokens !== "number" || !Number.isFinite(raw.thresholdTokens)) {

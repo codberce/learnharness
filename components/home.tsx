@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
-import { CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
+import { CornerDownLeftIcon, DumbbellIcon, LayersIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
-import { StudyDashboard } from "@/components/study-dashboard";
 import { SetupDialog } from "@/components/setup-dialog";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
@@ -16,10 +16,12 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
-import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
+import { OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
+import { usePlugins } from "@/components/plugins";
+import { useServerEvent } from "@/components/server-events";
 import type { TurnUsage } from "@/src/core";
 
 /**
@@ -102,20 +104,79 @@ export function Home({
 	 *  may carry proposition picks from the chain table (the chip above
 	 *  the composer opens the picker; the picks seed the opening prompt).
 	 *  Not enforcing any input format — the picks are a convenience. */
-	const [mode, setMode] = useState<"teach" | "practice" | "teachback">("teach");
-	const [homeView, setHomeView] = useState<"graph" | "dashboard">("graph");
-	useEffect(() => {
+	const [mode, setMode] = useState<"teach" | "practice">("teach");
+	const { snapshot: pluginsSnapshot } = usePlugins();
+	const flashcardsEnabled = useMemo(
+		() => pluginsSnapshot.plugins.some((p) => p.info.id === "flashcards" && p.info.enabled && p.phase === "active"),
+		[pluginsSnapshot.plugins],
+	);
+	const [readyFlashcards, setReadyFlashcards] = useState(0);
+	const [dailyQueueCount, setDailyQueueCount] = useState(0);
+	const [startingDaily, setStartingDaily] = useState(false);
+
+	const refreshStudyQueue = useCallback(async () => {
 		try {
-			const params = new URLSearchParams(window.location.search);
-			if (params.get("view") === "dashboard") setHomeView("dashboard");
-		} catch {}
-		const onSwitch = (ev: Event) => {
-			const detail = (ev as CustomEvent<"graph" | "dashboard">).detail;
-			if (detail === "graph" || detail === "dashboard") setHomeView(detail);
-		};
-		window.addEventListener("lh:home-view", onSwitch);
-		return () => window.removeEventListener("lh:home-view", onSwitch);
+			const res = await fetch("/api/epistemic", { cache: "no-store" });
+			if (!res.ok) return;
+			const data = (await res.json()) as {
+				epistemic?: {
+					readyFlashcardsCount?: number;
+					dueFlashcardsCount?: number;
+					dailyQueue?: unknown[];
+				};
+			};
+			const ep = data?.epistemic;
+			if (!ep) return;
+			const fcReady = typeof ep.readyFlashcardsCount === "number" ? ep.readyFlashcardsCount : (ep.dueFlashcardsCount ?? 0);
+			setReadyFlashcards(fcReady);
+			setDailyQueueCount(Array.isArray(ep.dailyQueue) ? ep.dailyQueue.length : 0);
+		} catch {
+			// Quiet best-effort strip
+		}
 	}, []);
+
+	useEffect(() => {
+		void refreshStudyQueue();
+		const onVis = () => { if (document.visibilityState === "visible") void refreshStudyQueue(); };
+		document.addEventListener("visibilitychange", onVis);
+		return () => document.removeEventListener("visibilitychange", onVis);
+	}, [refreshStudyQueue]);
+
+	useServerEvent("activity-changed", () => void refreshStudyQueue());
+	useServerEvent("plugin-message", (ev) => {
+		if (ev.pluginId === "flashcards") void refreshStudyQueue();
+	});
+
+	const startDailyPractice = async () => {
+		if (startingDaily || dailyQueueCount === 0) return;
+		if (!configured || zeroKeys) {
+			setSetupOpen(true);
+			return;
+		}
+		const strong = catalog?.slots.strong?.model;
+		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+			openModelPicker();
+			return;
+		}
+		setStartingDaily(true);
+		try {
+			const res = await fetch("/api/practice/daily-queue", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ limit: 8 }),
+			});
+			const body = (await res.json().catch(() => ({}))) as { id?: string };
+			if (res.ok && body.id) {
+				stashOpeningPrompt(body.id, "Start practice.");
+				router.push(`/chat/${body.id}`);
+				return;
+			}
+		} catch {
+			// Quiet fallback
+		} finally {
+			setStartingDaily(false);
+		}
+	};
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
@@ -169,7 +230,7 @@ export function Home({
 			// chains among them); the prompt stays the learner's own words.
 			const target = await starterRef.current.start({
 				title: t,
-				...(mode === "practice" ? { kind: "practice" } : mode === "teachback" ? { kind: "teachback" } : {}),
+				...(mode === "practice" ? { kind: "practice" } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
 			}, fetch, JSON.stringify(catalog?.slots.strong));
 			router.push(target);
@@ -202,9 +263,7 @@ export function Home({
 			    untouched, and the chain table stays behind its button. */}
 			<div ref={bodyRef} className="absolute inset-0">
 			<main className="absolute inset-0">
-				{homeView === "dashboard" ? (
-					<StudyDashboard onSwitchToGraph={() => setHomeView("graph")} />
-				) : rendering ? (
+				{rendering ? (
 					<GraphView
 						folderFilterSlot={folderFilterSlot}
 						chainSelectOpen={chainSelectOpen}
@@ -237,9 +296,37 @@ export function Home({
 			    OVER the graph (no gradient: the graph runs clean under it to the
 			    bottom edge). Matches chat.tsx's DOCK geometry (max-w-[46rem]
 			    px-4) so nothing shifts when a session starts (owner). */}
-			{homeView !== "dashboard" && (
 			<div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background/80 to-transparent pt-6 pb-[calc(5.1rem+env(safe-area-inset-bottom))] md:bg-none md:pt-0 md:pb-5">
 				<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-3 sm:px-4">
+					{((flashcardsEnabled && readyFlashcards > 0) || dailyQueueCount > 0) && (
+						<div
+							data-testid="home-study-strip"
+							className="mb-2 flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground"
+						>
+							{flashcardsEnabled && readyFlashcards > 0 && (
+								<Link
+									href="/plugins/flashcards/library"
+									data-testid="home-review-flashcards"
+									className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-card/85 px-3 py-1 text-foreground/90 backdrop-blur-sm transition-colors hover:border-border hover:bg-accent"
+								>
+									<LayersIcon className="size-3 text-primary" aria-hidden />
+									<span>Review {readyFlashcards} ready</span>
+								</Link>
+							)}
+							{dailyQueueCount > 0 && (
+								<button
+									type="button"
+									disabled={startingDaily}
+									onClick={() => void startDailyPractice()}
+									data-testid="home-daily-practice"
+									className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-card/85 px-3 py-1 text-foreground/90 backdrop-blur-sm transition-colors hover:border-border hover:bg-accent disabled:opacity-50"
+								>
+									<DumbbellIcon className="size-3 text-primary" aria-hidden />
+									<span>{startingDaily ? "Starting practice…" : `Daily practice (${Math.min(dailyQueueCount, 8)})`}</span>
+								</button>
+							)}
+						</div>
+					)}
 					{/* The pick bar (owner vision, 2026-10-04): the chain
 					    table's selection is PERSISTENT — picked
 					    propositions show here as a count + Clear in EITHER
@@ -307,9 +394,7 @@ export function Home({
 						placeholder={
 							mode === "practice"
 								? "What do you want to practice?"
-								: mode === "teachback"
-									? "What concept will you teach back from first principles?"
-									: "What do you want to learn?"
+								: "What do you want to learn?"
 						}
 						autoFocus
 						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
@@ -357,7 +442,6 @@ export function Home({
 					/>
 				</div>
 			</div>
-			)}
 
 			<SurfaceRegion target={surfaceTarget} />
 			</div>

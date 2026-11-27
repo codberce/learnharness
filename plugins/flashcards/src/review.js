@@ -259,7 +259,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         const pending = reset();
         footer.append(el("p", "fc-review-meta", "Loading next card…"));
         try {
-          await flushPendingRatings();
+          if (readPendingRatings().length > 0) await flushPendingRatings();
           if (pending.aborted) return;
           const result = await ctx.call("next-review", scope);
           if (pending.aborted) return;
@@ -299,10 +299,73 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
             error.textContent = message(cause);
             if (!retryButton) retryButton = retry(footer, cs);
           };
-          revealAction = async () => {
+          // Quiet collapsed-by-default typed recall mounted lazily in footer so card text stays pure.
+          let typedWrap = null, typedInput = null, typedActions = null, checkBtn = null;
+          const utils = el("div", "fc-review-utils");
+          const typeToggle = el("button", "fc-util-btn", "Type answer");
+          typeToggle.type = "button";
+          utils.append(typeToggle);
+          footer.insertBefore(utils, touchHint);
+          const ensureTypedWrap = () => {
+            if (typedWrap) return;
+            typedWrap = el("div", "fc-typed-recall-wrap");
+            typedWrap.style.width = "100%";
+            typedInput = el("textarea", "fc-input fc-typed-recall");
+            typedInput.rows = 2;
+            typedInput.placeholder = "Type your recall… (Enter checks, Shift+Enter newline)";
+            typedActions = el("div", "fc-typed-recall-actions");
+            checkBtn = el("button", "fc-util-btn", "Check answer");
+            checkBtn.type = "button";
+            typedActions.append(checkBtn);
+            typedWrap.append(typedInput, typedActions);
+            checkBtn.addEventListener("click", () => { void submitTypedRecall(); }, { signal: cs });
+            typedInput.addEventListener("keydown", event => {
+              if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+                event.preventDefault();
+                void submitTypedRecall();
+              }
+            }, { signal: cs });
+            footer.insertBefore(typedWrap, actions);
+          };
+          const submitTypedRecall = async () => {
+            if (revealBusy || revealed || cs.aborted || !typedInput) return;
+            const typedAnswer = typedInput.value.trim();
+            if (!typedAnswer) { typedInput.focus(); return; }
+            revealBusy = true;
+            if (checkBtn) checkBtn.disabled = true;
+            typedInput.disabled = true;
+            typeToggle.disabled = true;
+            revealButton.update({ disabled: true });
+            error.textContent = "";
+            let gradeResult = null;
+            try {
+              gradeResult = await ctx.call("grade-typed-recall", { ticketId: ticket.id, typedAnswer });
+            } catch (cause) {
+              if (!cs.aborted) error.textContent = message(cause);
+            }
+            revealBusy = false;
+            if (!cs.aborted && !revealed) {
+              await revealAction(gradeResult);
+            }
+          };
+          typeToggle.addEventListener("click", () => {
+            if (revealed || cs.aborted) return;
+            if (!typedWrap) {
+              ensureTypedWrap();
+              typeToggle.textContent = "Hide input";
+              typedInput.focus();
+            } else {
+              typedWrap.hidden = !typedWrap.hidden;
+              typeToggle.textContent = typedWrap.hidden ? "Type answer" : "Hide input";
+              if (!typedWrap.hidden) typedInput.focus();
+            }
+          }, { signal: cs });
+
+          revealAction = async (gradeResult = null) => {
             if (revealBusy || revealed || cs.aborted) return;
             focusOwned();
             revealBusy = true; revealButton.update({ disabled: true });
+            typeToggle.disabled = true;
             try {
               const result = await ctx.call("reveal-review", { ticketId: ticket.id });
               if (cs.aborted) return;
@@ -310,6 +373,17 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
               card.dataset.revealed = "1";
               touchHint.textContent = "Swipe ← Again · → Good";
               setCardTitle(ticket.propositionName, cs);
+              if (typedWrap) {
+                if (!typedInput?.value.trim()) typedWrap.remove();
+                else { typedInput.readOnly = true; if (typedActions) typedActions.hidden = true; }
+              }
+              utils.remove();
+              if (gradeResult && gradeResult.feedback) {
+                const verdictLabel = gradeResult.verdict === "correct" ? "Correct" : gradeResult.verdict === "partial" ? "Partial" : "Missed";
+                const banner = el("div", "fc-grade-feedback", `${verdictLabel}: ${gradeResult.feedback}`);
+                banner.dataset.verdict = gradeResult.verdict || "partial";
+                footer.insertBefore(banner, actions);
+              }
               markdown(answer, result.answer, cs);
               focusOwned();
               revealButton.dispose(); actions.replaceChildren();
@@ -348,8 +422,12 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 try { void Promise.resolve(onRated?.()).catch(() => {}); } catch { /* A refresh cannot undo an accepted grade. */ }
                 if (!cs.aborted) await nextReview();
               };
+              const suggested = gradeResult?.suggestedRating;
               ratings.forEach((label, index) => {
                 const handle = control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label));
+                if (suggested === index + 1 && actions.lastElementChild) {
+                  actions.lastElementChild.dataset.suggested = "1";
+                }
                 ratingButtons.push(handle);
               });
             } catch (cause) { failed(cause); }
@@ -357,6 +435,9 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
               revealBusy = false;
               if (!cs.aborted && !revealed) {
                 revealButton.update({ disabled: false });
+                if (checkBtn) checkBtn.disabled = false;
+                if (typedInput) typedInput.disabled = false;
+                typeToggle.disabled = false;
               }
             }
           };

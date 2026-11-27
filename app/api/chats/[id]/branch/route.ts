@@ -46,12 +46,7 @@ export async function POST(
 		typeof body.title === "string" && body.title.trim()
 			? body.title.trim()
 			: `${source.title} (branch)`;
-	const kindArg =
-		source.kind === "practice"
-			? ("practice" as const)
-			: source.kind === "teachback"
-				? ("teachback" as const)
-				: undefined;
+	const kindArg = source.kind === "practice" ? ("practice" as const) : undefined;
 	const branched = stores.chatStore.createChat(title, kindArg);
 	if (source.settings) stores.chatStore.saveSettings(branched.id, source.settings);
 	if (source.tree) stores.chatStore.saveTree(branched.id, structuredClone(source.tree));

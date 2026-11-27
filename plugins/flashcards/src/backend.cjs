@@ -9,9 +9,11 @@ const fileGeneration = require('./file-generation.cjs');
 
 function tokenizeRecall(text) {
   return String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/\\\(|\\\)|\\\[|\\\]|\$\$?/g, ' ')
-    .replace(/[^a-z0-9_]+/g, ' ')
+    .replace(/[^\p{L}\p{N}_]+/gu, ' ')
     .trim()
     .split(/\s+/)
     .filter((t) => t.length > 1);
@@ -321,6 +323,97 @@ function activate(ctx) {
   }
   register('create-card', input => createManualCard(input, true));
   register('create-cue', input => createManualCard(input, false));
+  // Closed-loop host bridges: own all mutations inside the plugin's single
+  // in-memory store so external writers never race or clobber flashcards.json.
+  register('credit-practice', ({ propositionIds, rating }) => {
+    if (!Array.isArray(propositionIds) || propositionIds.length === 0) return { credited: 0 };
+    const cleanIds = [...new Set(propositionIds.filter(id => typeof id === 'string' && id.trim()))];
+    if (!cleanIds.length) return { credited: 0 };
+    const grade = rating === 4 ? 4 : 3;
+    const now = Date.now();
+    const credited = change(s => {
+      let count = 0;
+      for (const id of cleanIds) {
+        const p = s.propositions[id];
+        if (!p || p.suspended || !p.schedule) continue;
+        const before = structuredClone(p.schedule);
+        const prevStability = typeof p.schedule.stability === 'number' && p.schedule.stability > 0 ? p.schedule.stability : 2.3;
+        const multiplier = grade === 4 ? 2.2 : 1.7;
+        const nextStability = Number(Math.min(3650, prevStability * multiplier).toFixed(4));
+        const nextDays = Math.max(1, Math.round(nextStability));
+        p.schedule = {
+          ...p.schedule,
+          stability: nextStability,
+          reps: (p.schedule.reps ?? 0) + 1,
+          state: 2,
+          last_review: now,
+          due: now + nextDays * 86_400_000,
+          scheduled_days: nextDays,
+        };
+        p.firstReviewedAt ??= now;
+        p.learningCueId = null;
+        p.version = (p.version ?? 0) + 1;
+        s.reviews.push({
+          id: randomUUID(),
+          propositionId: id,
+          cueId: p.cues?.find(c => !c.deleted)?.id ?? 'practice-credit',
+          rating: grade,
+          at: now,
+          source: 'practice-credit',
+          before,
+          after: p.schedule,
+          introduced: false,
+          deckIds: [],
+        });
+        count++;
+      }
+      return count;
+    });
+    return { credited };
+  });
+  register('mint-cue', ({ propositionId, question, answer, deckName }) => {
+    const pid = requiredText(propositionId, 'Proposition ID').trim();
+    const q = requiredText(question, 'Question').trim();
+    const a = requiredText(answer, 'Answer').trim();
+    const graph = graphNow();
+    const node = graph.propositions.find(n => n.id === pid);
+    if (!node) fail(`Unknown proposition: ${pid}`);
+    const birthSourceId = node.provenance?.[0]?.chatId ?? 'unassigned';
+    const label = (typeof deckName === 'string' && deckName.trim())
+      ? deckName.trim()
+      : birthSourceId === 'unassigned'
+        ? 'Practice Cues'
+        : (graph.sessions?.[birthSourceId] ?? (graph.fileSources?.[birthSourceId] ? path.basename(graph.fileSources[birthSourceId]) : 'Practice Cues'));
+    const created = change(s => {
+      let destination = s.decks.find(d => d.sourceId === birthSourceId);
+      if (!destination) {
+        destination = { id: randomUUID(), name: label, sourceId: birthSourceId, newLimit: 20, propositionIds: [] };
+        s.decks.push(destination);
+      }
+      if (!destination.propositionIds.includes(node.id)) destination.propositionIds.push(node.id);
+      let p = s.propositions[node.id];
+      if (!p) {
+        p = {
+          id: node.id,
+          origin: 'graph',
+          name: node.name,
+          statement: node.statement,
+          snapshot: node,
+          cues: [],
+          schedule: scheduler.createSchedule(),
+          firstReviewedAt: null,
+          learningCueId: null,
+          version: 0,
+        };
+        s.propositions[node.id] = p;
+      }
+      const cue = { id: randomUUID(), question: q, answer: a, latestRating: null };
+      p.cues.push(cue);
+      p.version++;
+      return { cueId: cue.id, deckId: destination.id };
+    });
+    return { ok: true, ...created };
+  });
   register('save-deck', patch => {
     change(s => {
       const d = deck(s, patch.id);

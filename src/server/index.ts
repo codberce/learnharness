@@ -11,7 +11,6 @@ export * from "./graph.ts";
 export { getGraph } from "../core/graph.ts";
 export { editGraphNode, mergeGraphNodes } from "../core/graph-mutations.ts";
 export { deleteNodeTraces } from "../core/graph-deletion.ts";
-export { findCrossSessionBridgeCandidates, synthesizeCrossSessionBridges } from "../agent/subagents/bridge-synthesizer.ts";
 export * from "./source-organization.ts";
 export * from "./source-deletion.ts";
 export { NotesImportError } from "../agent/subagents/extraction.ts";

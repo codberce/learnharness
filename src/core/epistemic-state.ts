@@ -119,6 +119,8 @@ export interface EpistemicSnapshot {
 	counts: Record<EpistemicStatus, number>;
 	averageRetrievability: number;
 	dueFlashcardsCount: number;
+	/** Total flashcards ready to review right now (due reviews + available new cards across all decks). */
+	readyFlashcardsCount?: number;
 	leechCount: number;
 	nodes: Record<string, NodeEpistemicState>;
 	topFragile: NodeEpistemicState[];
@@ -176,7 +178,12 @@ export function extractTeachingChecks(chatId: string, messages: readonly LhMessa
 		const details = (m as { details?: Record<string, unknown> }).details;
 		if (!details) continue;
 		const dontKnow = Boolean(details.dontKnow);
-		const isCorrect = typeof details.isCorrect === "boolean" ? details.isCorrect : !dontKnow;
+		const isCorrect =
+			typeof details.correct === "boolean"
+				? details.correct
+				: typeof details.isCorrect === "boolean"
+					? details.isCorrect
+					: !dontKnow;
 		const confidence = typeof details.confidence === "number" ? details.confidence : undefined;
 		out.push({
 			chatId,
@@ -515,8 +522,14 @@ export interface RetrievalWarmupCandidate {
 	downstreamCount: number;
 }
 
+/** Fold Unicode diacritics/accents to base letters so multilingual queries
+ *  match reliably whether or not diacritics are typed. */
+export function foldDiacritics(text: string): string {
+	return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
 /** Select up to `maxItems` decaying/fragile prior propositions relevant to a new session's opening topic
- *  for a quick 60-second retrieval warmup before introducing new material. */
+ *  for a quick retrieval check before introducing new material. */
 export function selectRetrievalWarmupCandidates(
 	topicText: string,
 	epistemic: EpistemicSnapshot,
@@ -524,9 +537,8 @@ export function selectRetrievalWarmupCandidates(
 	maxItems = 3,
 ): RetrievalWarmupCandidate[] {
 	const topicTokens = new Set(
-		topicText
-			.toLowerCase()
-			.split(/[^a-z0-9]+/)
+		foldDiacritics(topicText)
+			.split(/[^\p{L}\p{N}]+/u)
 			.filter((w) => w.length >= 3),
 	);
 	if (topicTokens.size === 0 || nodes.length === 0) return [];
@@ -541,7 +553,7 @@ export function selectRetrievalWarmupCandidates(
 		if (!isAtRisk) continue;
 		const node = byId.get(st.nodeId);
 		if (!node) continue;
-		const haystack = `${node.name} ${node.statement} ${node.aliases.join(" ")}`.toLowerCase();
+		const haystack = foldDiacritics(`${node.name} ${node.statement} ${node.aliases.join(" ")}`);
 		let overlap = 0;
 		for (const tok of topicTokens) {
 			if (haystack.includes(tok)) overlap++;
@@ -575,9 +587,9 @@ export function formatRetrievalWarmupPrompt(candidates: readonly RetrievalWarmup
 			`- **${c.name}** (${c.status}, R≈${Math.round(c.retrievability * 100)}%${c.downstreamCount > 0 ? `, ${c.downstreamCount} dependents` : ""}): ${c.statement}`,
 	);
 	return [
-		"## Session-Opening Retrieval Warmup (60s)",
-		"Before diving into new material, the learner has related prior propositions whose memory trace is fading or fragile:",
+		"## Related Prior Propositions (Fading / Fragile)",
+		"The learner has related prior propositions whose memory trace is fading or fragile:",
 		...lines,
-		"Consider opening with one brief 60-second active-recall check on the highest-leverage prerequisite above before building forward.",
+		"If relevant to the learner's goal, fold one brief active-recall check on the highest-leverage prerequisite into your normal opening — do not add extra turns when the learner uploaded a specific problem set.",
 	].join("\n");
 }

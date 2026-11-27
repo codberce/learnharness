@@ -27,13 +27,7 @@ export async function POST(req: Request) {
 		practiceScope?: unknown;
 	};
 	const title = typeof body.title === "string" ? body.title : "";
-	// Practice & Feynman Teach-Back sessions (v0.8): kind marks the record.
-	const kind =
-		body.kind === "practice"
-			? ("practice" as const)
-			: body.kind === "teachback"
-				? ("teachback" as const)
-				: undefined;
+	const kind = body.kind === "practice" ? ("practice" as const) : undefined;
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
 	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
 	// thinking level from birth — stamped verbatim from the STRONG slot,

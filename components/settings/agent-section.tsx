@@ -198,13 +198,20 @@ export function composeWorkerRequestConcurrency(
 	return { ok: true, settings: next };
 }
 
-/** The quizzing mechanics (owner 2026-09-27): a segmented control, not a
- *  toggle — exactly one mechanic is ever active. `explain: true` arms
- *  free-recall (explain in, quiz out); anything else is multiple choice.
- *  `quiz` itself is never written (mechanics-managed — see quizMechanics
- *  in agent/tools.ts). Pure — exported for tests. */
-export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics: "choice" | "free"): AgentSettings {
-	return { ...agent, tools: { ...agent?.tools, explain: mechanics === "free" } };
+/** The quizzing mechanics: segmented control with Multiple choice, Mixed (both
+ *  multiple choice and free recall armed), and Free recall. Pure — exported for tests. */
+export function composeQuizMechanics(
+	agent: AgentSettings | undefined,
+	mechanics: "choice" | "free" | "mixed",
+): AgentSettings {
+	if (mechanics === "mixed") {
+		const { explain: _drop, ...restTools } = agent?.tools ?? {};
+		const next: AgentSettings = { ...agent, quizzing: "mixed" };
+		if (Object.keys(restTools).length > 0) next.tools = restTools;
+		else delete next.tools;
+		return next;
+	}
+	return { ...agent, quizzing: mechanics, tools: { ...agent?.tools, explain: mechanics === "free" } };
 }
 
 /** Compose the prober graph-tools toggle (wave 7): its own key in the
@@ -802,21 +809,25 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
-				{/* The quizzing mechanic (owner 2026-09-27): segmented — exactly one
-				    of Multiple choice / Free recall is active; the choice swaps which
-				    quizzing tool BOTH agents carry (prober checks + teach checks).
-				    Persisted as agent.tools.explain; absent = Multiple choice. */}
 				{(() => {
-					const free = agent?.tools?.explain === true;
+					const current = agent?.quizzing ?? (agent?.tools?.explain === true ? "free" : agent?.tools?.explain === false ? "choice" : "mixed");
 					return (
 						<SettingsRow
 							label="Quizzing"
-							hint="How both tutors check your understanding"
+							hint="Multiple choice, Free recall, or Mixed (lets tutors pick either per check)"
 							testid="quiz-mechanics-row"
 						>
-							<SettingsSegmentedControl label="Quizzing mechanics" testidPrefix="quiz-mechanics"
-								options={[{ value: "choice", label: "Multiple choice" }, { value: "free", label: "Free recall" }]}
-								value={free ? "free" : "choice"} onChange={(next) => onSectionChange(composeQuizMechanics(agent, next))} />
+							<SettingsSegmentedControl
+								label="Quizzing mechanics"
+								testidPrefix="quiz-mechanics"
+								options={[
+									{ value: "choice", label: "Multiple choice" },
+									{ value: "mixed", label: "Mixed" },
+									{ value: "free", label: "Free recall" },
+								]}
+								value={current}
+								onChange={(next) => onSectionChange(composeQuizMechanics(agent, next))}
+							/>
 						</SettingsRow>
 					);
 				})()}
@@ -831,17 +842,6 @@ export function AgentSection({
 						options={[{ value: "rigorous", label: "Rigorous" }, { value: "flow", label: "Flow" }]}
 						value={agent?.cadence === "flow" ? "flow" : "rigorous"}
 						onChange={(cadence) => onSectionChange({ ...agent, cadence })}
-					/>
-				</SettingsRow>
-				<SettingsRow
-					label="Extract clarification side-chats"
-					hint="Include insights from inline side-chat Q&A when extracting propositions into your knowledge graph"
-					testid="agent-extract-sidechats-row"
-				>
-					<Toggle
-						label="Extract clarification side-chats"
-						checked={agent?.extractSideChats === true}
-						onChange={(extractSideChats) => onSectionChange({ ...agent, extractSideChats })}
 					/>
 				</SettingsRow>
 				{TOGGLE_TOOLS.map((id) => (

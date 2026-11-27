@@ -2,14 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { gradeDerivationOrder, shuffleDerivationSteps, type DerivationExercise } from "../src/core/derivation.ts";
 import { createDemoBuilderTools } from "../src/agent/subagents/demo-builder.ts";
-import { createTeachBackAgent, createTeachBackTools, TEACHBACK_SYSTEM_PROMPT } from "../src/agent/teachback-agent.ts";
 import { createTeacherAgent } from "../src/agent/teacher-agent.ts";
 import { DEMO_BRIDGE_SCRIPT } from "../components/artifacts/demo-card.tsx";
 import { sanitizedRunnerEnv } from "../plugins/coding-questions/src/runner.ts";
 import {
 	createFauxCore,
-	fauxAssistantMessage,
-	fauxToolCall,
 	type FauxResponseStep,
 } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../src/agent/models.ts";
@@ -67,27 +64,6 @@ describe("v0.8 Milestone 6 Subagents, Core Plugins & New Pedagogy Modes", () => 
 		const flow = createTeacherAgent(undefined, { engine, cadence: "flow" });
 		assert.doesNotMatch(rigorous.state.systemPrompt, /Adaptive Cadence: Flow Mode/);
 		assert.match(flow.state.systemPrompt, /Adaptive Cadence: Flow Mode/);
-	});
-
-	it("Feynman Teach-Back agent runs with Confused Peer prompt and teachback_assess tool", async () => {
-		const engine = fauxEngine([
-			() => fauxAssistantMessage([
-				fauxToolCall("teachback_assess", {
-					topic: "Bayes Theorem",
-					clarityScore: 88,
-					explainedPremises: ["Joint probability symmetry P(A,B) = P(B,A)"],
-					handwavedGaps: ["Normalization constant P(B) when partitioning hypotheses"],
-					nextChallenge: "Apply Bayes rule to a low base-rate medical test.",
-				}, { id: "tb1" }),
-			], { stopReason: "toolUse" }),
-			() => fauxAssistantMessage("Great explanation! Let's tighten up how you compute the normalizing constant."),
-		]);
-		const agent = createTeachBackAgent({}, { engine });
-		assert.equal(agent.state.systemPrompt, TEACHBACK_SYSTEM_PROMPT);
-		assert.ok(createTeachBackTools().teachback_assess);
-		await agent.prompt("Here is how Bayes theorem works...");
-		const toolResult = agent.state.messages.find((m) => m.role === "toolResult");
-		assert.ok(toolResult, "teachback_assess executed");
 	});
 
 	it("Derivation Builder shuffles deterministically and grades exact, out-of-order, and distractor submissions", () => {

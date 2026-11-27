@@ -5,6 +5,7 @@ import { ArrowRightIcon, ImagePlusIcon, CornerDownLeftIcon, SquareIcon, XIcon } 
 import { cn } from "@/lib/utils";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
+import { normalizeImageFiles, type CapturedImage } from "@/lib/image-capture";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 
@@ -178,57 +179,10 @@ export function Composer({
 	const ownInputRef = useRef<HTMLDivElement>(null);
 	const editorRef = inputRef ?? ownInputRef;
 	const cameraInputRef = useRef<HTMLInputElement>(null);
-	const normalizeImageFile = async (file: File): Promise<{ type: "image"; data: string; mimeType: string } | null> => {
-		if (!file.type.startsWith("image/")) return null;
-		// Downscale very large phone photos cleanly so attaching 10-20 images at once stays fast.
-		if (typeof createImageBitmap === "function" && typeof document !== "undefined") {
-			try {
-				const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-				try {
-					const maxSide = 2048;
-					const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-					const canvas = document.createElement("canvas");
-					canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-					canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-					const ctx = canvas.getContext("2d");
-					if (ctx) {
-						ctx.fillStyle = "white";
-						ctx.fillRect(0, 0, canvas.width, canvas.height);
-						ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-						let dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-						if (dataUrl.length > 2_400_000) dataUrl = canvas.toDataURL("image/jpeg", 0.68);
-						const comma = dataUrl.indexOf(",");
-						if (comma > 0) return { type: "image", data: dataUrl.slice(comma + 1), mimeType: "image/jpeg" };
-					}
-				} finally {
-					bitmap.close();
-				}
-			} catch {
-				// Fall back to FileReader below if bitmap decode is unavailable.
-			}
-		}
-		return new Promise((resolve) => {
-			const reader = new FileReader();
-			reader.onload = () => {
-				const dataUrl = typeof reader.result === "string" ? reader.result : "";
-				const comma = dataUrl.indexOf(",");
-				if (comma < 0) { resolve(null); return; }
-				const mime = file.type && file.type.startsWith("image/") ? file.type : "image/jpeg";
-				resolve({ type: "image", data: dataUrl.slice(comma + 1), mimeType: mime });
-			};
-			reader.onerror = () => resolve(null);
-			reader.readAsDataURL(file);
-		});
-	};
 	const handleImageFiles = async (fileList: FileList | null) => {
 		if (!fileList || fileList.length === 0 || !onCaptureImage) return;
-		const MAX_ATTACHED_IMAGES = 20;
-		const remaining = Math.max(0, MAX_ATTACHED_IMAGES - capturedImages.length);
-		const picked = Array.from(fileList).slice(0, remaining);
-		for (const file of picked) {
-			const normalized = await normalizeImageFile(file);
-			if (normalized) onCaptureImage(normalized);
-		}
+		const normalized = await normalizeImageFiles(fileList, capturedImages.length);
+		for (const img of normalized) onCaptureImage(img);
 	};
 	return (
 		<form

@@ -103,6 +103,8 @@
 .fc-root .fc-review-footer .fc-actions { justify-content: center; align-items: flex-start; }
 .fc-root .fc-review-footer > p { margin: 0; }
 .fc-root .fc-rating { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.fc-root .fc-rating[data-suggested="1"] .fc-button { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 8px; }
+.fc-root .fc-rating[data-suggested="1"] .fc-shortcut { color: var(--foreground, inherit); font-weight: 600; }
 .fc-root .fc-shortcut { color: var(--muted-foreground, #888); font-size: 11px; }
 .fc-root .fc-review-meta, .fc-root .fc-review-remaining { color: var(--muted-foreground, #888); font-size: 12px; }
 .fc-root .fc-review-bottom { display: flex; align-items: flex-start; justify-content: flex-end; margin-top: 8px; text-align: right; }

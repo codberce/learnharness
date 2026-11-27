@@ -90,8 +90,10 @@ function useFlashcardsDueCount(enabled: boolean): number | null {
 		try {
 			const res = await fetch("/api/epistemic", { cache: "no-store" });
 			if (!res.ok) return;
-			const data = (await res.json()) as { epistemic?: { dueFlashcardsCount?: unknown } };
-			const count = data?.epistemic?.dueFlashcardsCount;
+			const data = (await res.json()) as { epistemic?: { readyFlashcardsCount?: unknown; dueFlashcardsCount?: unknown } };
+			const count = typeof data?.epistemic?.readyFlashcardsCount === "number"
+				? data.epistemic.readyFlashcardsCount
+				: data?.epistemic?.dueFlashcardsCount;
 			if (typeof count === "number" && Number.isFinite(count)) setDueCount(count);
 		} catch {
 			// quiet best-effort

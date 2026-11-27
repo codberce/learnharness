@@ -61,7 +61,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
 	"plan_init", "list_sessions", "list_propositions", "search_graph", "inspect_nodes", "trace_prerequisites",
-	"derivation_exercise", "teachback_assess",
+	"derivation_exercise",
 	"problem", "conclude", sendToUserTool.name,
 ] as const);
 
@@ -152,6 +152,8 @@ export interface AgentBuildOptions {
 	promptSwitches?: Record<string, boolean>;
 	/** Teaching cadence mode (v0.8): rigorous (default) vs flow (smoother pacing). */
 	cadence?: "rigorous" | "flow";
+	/** Quizzing mechanic: choice, free recall, or mixed (both tools armed). */
+	quizzing?: "choice" | "free" | "mixed";
 	/** Optional 60-second retrieval warmup prompt appended after the shared cached prefix. */
 	warmupContext?: string;
 	/** Native conversation identity: the existing persisted chat id, reused
@@ -354,7 +356,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
  * handler keys teacher construction on.
  */
 export function createProberAgent(ctx: ProberToolContext, opts: AgentBuildOptions = {}) {
-	return baseAgentOptions("prober", opts, Object.values(createProberTools(ctx, opts.toolToggles)));
+	return baseAgentOptions("prober", opts, Object.values(createProberTools(ctx, opts.toolToggles, opts.quizzing)));
 }
 
 /**
@@ -370,7 +372,7 @@ export function createTeacherAgent(
 	ctx?: TeacherToolContext,
 	opts: AgentBuildOptions = {},
 ) {
-	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles) : bareQuestionTools());
+	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles, opts.quizzing) : bareQuestionTools());
 	return baseAgentOptions("teacher", opts, Object.values(tools), ctx
 		? nodeId => ctx.chatStore.getChat(ctx.chatId)?.tree?.nodes.some(node => node.id === nodeId) ?? false
 		: undefined);

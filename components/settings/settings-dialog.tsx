@@ -513,20 +513,6 @@ export function SettingsDialogBody({
 											/>
 										</SettingsRow>
 										<SettingsRow
-											label="Enter submits in thinking fields"
-											hint="Submit directly on Enter inside quiz and practice scratchpads (use Shift+Enter for a newline)"
-											testid="general-row-enter-thinking"
-										>
-											<Toggle
-												label="Enter submits in thinking fields"
-												checked={record.general?.enterSubmitsThinking === true}
-												onChange={(on) => {
-													try { localStorage.setItem("lh:enter-submits-thinking", on ? "1" : "0"); } catch {}
-													void write("general", { ...record.general, enterSubmitsThinking: on });
-												}}
-											/>
-										</SettingsRow>
-										<SettingsRow
 											label="Read aloud (TTS)"
 											hint="Show a Listen button on settled tutor messages using browser speech synthesis"
 											testid="general-row-tts"

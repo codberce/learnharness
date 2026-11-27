@@ -1495,11 +1495,11 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 	});
 
 	it("preserves the complete teaching-session prompt byte-for-byte", () => {
-		// Original UTF-8 snapshot, including every newline, preamble and the
-		// session-only anchor rule. Notes-only changes must not alter it.
+		// Original UTF-8 snapshot, including every newline, preamble, language rule,
+		// and session-only anchor rule. Notes-only changes must not alter it.
 		assert.equal(
 			createHash("sha256").update(EXTRACTOR_INSTRUCTIONS, "utf8").digest("hex"),
-			"a8bddd7d47130ed5e39ffe7d8d0ed6efdd6b30407d52cd9838e7be2e465089a6",
+			"62900587d5a9061ac39a421c3a9cdbfe7c2169ce98c28c00bf327a5a9981ed11",
 		);
 	});
 
@@ -1922,6 +1922,7 @@ describe("the chunked pipeline (extraction coverage)", () => {
 		const finisher = createExtractionPipeline({
 			chatStore,
 			graphStore: ledgers,
+			getChunkTokens: () => 4096,
 			extractor: fauxEngine([findingsStep((v) => reRunViews.push(v))]),
 			auditor: fauxEngine([passThroughAuditStep()]),
 		});
