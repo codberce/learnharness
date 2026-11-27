@@ -70,8 +70,10 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, EllipsisIcon, GraduationCapIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, DumbbellIcon, EllipsisIcon, GraduationCapIcon, LayersIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import { MenuShell } from "@/components/menu-shell";
+import { TranscriptOutline } from "@/components/transcript-outline";
+import { MakeFlashcardPopover, type MakeFlashcardDraft } from "@/components/make-flashcard-popover";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -83,7 +85,7 @@ import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
-import { SelectionToolbar } from "@/components/selection-toolbar";
+import { SelectionToolbar, type SelectionAction } from "@/components/selection-toolbar";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
 import { CitationActionsContext, type CitationActions } from "@/components/citation-chip";
 import { CitationCommentPopover } from "@/components/citation-comment-popover";
@@ -318,7 +320,12 @@ export function Chat({
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
 	const pathname = usePathname();
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef });
-	const { manager: pluginManager } = usePlugins();
+	const { manager: pluginManager, snapshot: pluginsSnapshot } = usePlugins();
+	const flashcardsEnabled = useMemo(
+		() => pluginsSnapshot.plugins.some((p) => p.info.id === "flashcards" && p.info.enabled && p.phase === "active"),
+		[pluginsSnapshot.plugins],
+	);
+	const [makeCardDraft, setMakeCardDraft] = useState<MakeFlashcardDraft | null>(null);
 	const [, submissionChanged] = useState(0);
 	const [preparationError, setPreparationError] = useState<string>();
 	const [submissionRunner] = useState(() => new PluginSubmissionRunner(() => submissionChanged(n => n + 1)));
@@ -1155,7 +1162,33 @@ export function Chat({
 	}, [toggleQuestionThread]);
 	// Advancing the lesson does not close or disable an old conversation.
 	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
-	const selectionActions = useMemo(() => [citeAction, ...sideActions], [citeAction, sideActions]);
+	const titleTextRef = useRef(titleText);
+	titleTextRef.current = titleText;
+	const makeCardAction = useMemo<SelectionAction>(
+		() => ({
+			id: "make-flashcard",
+			label: "Make card",
+			ariaLabel: "Create a flashcard from selection",
+			icon: LayersIcon,
+			visible: (capture) => flashcardsEnabled && capture.range.toString().trim().length >= 3,
+			onSelect: (capture) => {
+				const selectedText = capture.range.toString().trim();
+				if (!selectedText) return false;
+				const rect = capture.range.getBoundingClientRect();
+				setMakeCardDraft({
+					selectedText,
+					sessionTitle: titleTextRef.current,
+					anchor: { x: rect.left + rect.width / 2, y: rect.bottom },
+				});
+				return true;
+			},
+		}),
+		[flashcardsEnabled],
+	);
+	const selectionActions = useMemo(
+		() => [citeAction, ...sideActions, makeCardAction],
+		[citeAction, sideActions, makeCardAction],
+	);
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
 	const citationActions = useMemo<CitationActions>(() => ({
@@ -2141,7 +2174,7 @@ export function Chat({
 												<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
 											</div>
 									) : (
-									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
+									<Message from="assistant" className="max-w-full" data-outline-anchor={`outline-msg-${mi}`} data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
 									<MessageContent className="w-full">
 											{m.parts.map((part, pi) => {
 												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
@@ -2432,6 +2465,9 @@ export function Chat({
 					}}
 				/>
 				</Conversation>
+				{sideThread.state?.mode !== "panel" && (
+					<TranscriptOutline messages={messages} phases={phases} containerRef={sessionFindScopeRef} />
+				)}
 				{sideThread.state?.mode === "panel" && (
 					<SideThreadPanel>
 						<SideThreadBody
@@ -2494,6 +2530,7 @@ export function Chat({
 					/>
 				)}
 				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
+				{makeCardDraft && <MakeFlashcardPopover draft={makeCardDraft} onClose={() => setMakeCardDraft(null)} />}
 				{citationEdit && (
 					<CitationCommentPopover
 						key={`${citationEdit.start}:${citationEdit.link}`}

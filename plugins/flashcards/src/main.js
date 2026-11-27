@@ -200,9 +200,15 @@ export function activate(ctx) {
   }
   function deleteCue(proposition, cue, signal) { deleteContents({ cueIds: [cue.id] }, signal); }
   function previewCue(proposition, cue, archive, signal) {
-    dialog(proposition.name, signal, ({ root, actions, signal: ds, close }) => {
+    const hasMathTitle = /\$|\\\(|\\\[/.test(String(proposition.name || ''));
+    dialog(hasMathTitle ? 'Card preview' : proposition.name, signal, ({ root, actions, signal: ds, close }) => {
       root.classList.add('fc-preview-dialog');
       const card = el('div', 'fc-review-card fc-preview-card'), answer = el('div', 'fc-answer');
+      if (hasMathTitle) {
+        const heading = el('div', 'fc-review-title');
+        markdown(heading, proposition.name, ds);
+        root.append(heading);
+      }
       markdown(card, cue.question, ds); markdown(answer, cue.answer, ds);
       card.append(answer); root.append(card);
       if (!archive) {

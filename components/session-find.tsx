@@ -71,6 +71,24 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 	const indexRef = useRef(-1);
 	const identityRef = useRef<SessionRangeIdentity | null>(null);
 	const lastQueryRef = useRef<string | null>(null);
+	const pendingJumpScrollRef = useRef(false);
+
+	// Support jump-to-source links (`/chat/[id]?find=<query>`): open Find
+	// pre-filled, scroll to the first match as soon as transcript DOM mounts,
+	// and strip `?find=` from the URL so a page reload stays clean.
+	useEffect(() => {
+		if (typeof window === "undefined" || !window.location?.search) return;
+		const params = new URLSearchParams(window.location.search);
+		const initialFind = params.get("find")?.trim();
+		if (!initialFind) return;
+		pendingJumpScrollRef.current = true;
+		setQuery(initialFind);
+		setOpen(true);
+		params.delete("find");
+		const nextSearch = params.toString();
+		const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+		window.history?.replaceState?.(window.history.state, "", nextUrl);
+	}, []);
 
 	const close = useCallback(() => {
 		clearSessionFindHighlights();
@@ -119,7 +137,10 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 			identityRef.current = ranges[index] ? sessionRangeIdentity(ranges[index]!) : null;
 			setResult((old) => old.index === index && old.count === ranges.length ? old : { index, count: ranges.length });
 			publishHighlights(ranges, index);
-			if (selectFirst && ranges[index]) scrollSessionTarget(ranges[index]!, scope, scrollContextRef.current);
+			if ((selectFirst || pendingJumpScrollRef.current) && ranges[index]) {
+				pendingJumpScrollRef.current = false;
+				scrollSessionTarget(ranges[index]!, scope, scrollContextRef.current);
+			}
 		};
 		// New queries start at the session's first match. Reopening the retained
 		// query or receiving streamed content only refreshes; neither yanks scroll.

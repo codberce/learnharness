@@ -12,6 +12,7 @@ import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
+import { CommandPalette } from "@/components/command-palette";
 import { SettingsDialogProvider, useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
@@ -1204,7 +1205,7 @@ function SessionsSidebar() {
 									onClick={() => {
 										setKbdIndex(null);
 										closeMobile();
-										router.push(`/chat/${hit.id}`);
+										router.push(`/chat/${hit.id}?find=${encodeURIComponent(query.trim())}`);
 									}}
 									className={cn(
 										"flex w-full flex-col gap-0.5 px-3 py-1.5 text-left transition-colors hover:bg-accent",
@@ -1441,6 +1442,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 				    after the content in the tree, but it's window-level so order only
 				    matters for the events it dispatches, never for DOM priority. */}
 				<KeyboardShortcuts />
+				<CommandPalette />
 				<PluginWidgets />
 				<StartupMessage />
 				<MobileNav />

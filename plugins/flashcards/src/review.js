@@ -98,14 +98,78 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         bottom.replaceChildren();
         return cardScope.signal;
       }
+      function setCardTitle(text, cs) {
+        title.replaceChildren();
+        const value = String(text || "");
+        if (!value) { title.hidden = true; return; }
+        if (/\$|\\\(|\\\[/.test(value)) markdown(title, value, cs);
+        else title.textContent = value;
+        title.hidden = false;
+      }
       function question(ticket, cs, count) {
         card.hidden = false;
+        card.dataset.revealed = "0";
+        card.style.transform = "";
+        card.style.transition = "";
+        delete card.dataset.swipe;
         markdown(card, ticket.question, cs);
         const answer = el("div", "fc-answer"), actions = el("div", "fc-actions"), error = el("p", "fc-error");
         error.setAttribute("role", "alert");
         card.append(answer); footer.append(actions, error);
+        const touchHint = el("p", "fc-touch-hint", "Tap card to reveal");
+        footer.append(touchHint);
         if (count !== undefined) bottom.append(el("p", "fc-review-remaining", count));
-        return { answer, actions, error };
+        // Tap empty card face to reveal when answer is hidden (ignoring text selection & links).
+        card.addEventListener("click", event => {
+          if (revealed || cs.aborted) return;
+          if (event.target?.closest?.("a,button,input,textarea,select")) return;
+          const sel = window.getSelection?.();
+          if (sel && String(sel).trim().length > 0) return;
+          void revealAction?.();
+        }, { signal: cs });
+        // Touch horizontal swipe on revealed card: left → Again (1), right → Good (3) / Next.
+        let touchStart = null, swiping = false, lastDx = 0;
+        card.addEventListener("touchstart", event => {
+          if (!revealed || cs.aborted || event.touches.length !== 1) return;
+          const t = event.touches[0];
+          touchStart = { x: t.clientX, y: t.clientY };
+          swiping = false; lastDx = 0;
+          card.style.transition = "none";
+        }, { passive: true, signal: cs });
+        card.addEventListener("touchmove", event => {
+          if (!touchStart || !revealed || cs.aborted || event.touches.length !== 1) return;
+          const t = event.touches[0];
+          const dx = t.clientX - touchStart.x, dy = t.clientY - touchStart.y;
+          if (!swiping) {
+            if (Math.abs(dx) < 14) return;
+            if (Math.abs(dy) * 1.35 > Math.abs(dx)) { touchStart = null; card.style.transition = ""; return; }
+            swiping = true;
+          }
+          lastDx = dx;
+          const clamped = Math.max(-140, Math.min(140, dx));
+          card.style.transform = `translateX(${clamped * 0.45}px) rotate(${clamped * 0.025}deg)`;
+          if (dx > 48) card.dataset.swipe = "good";
+          else if (dx < -48 && !practice) card.dataset.swipe = "again";
+          else delete card.dataset.swipe;
+        }, { passive: true, signal: cs });
+        const finishTouch = () => {
+          if (!touchStart) return;
+          const dx = lastDx, wasSwiping = swiping;
+          touchStart = null; swiping = false; lastDx = 0;
+          card.style.transition = "transform 160ms ease";
+          card.style.transform = "";
+          delete card.dataset.swipe;
+          if (!wasSwiping || !revealed || cs.aborted) return;
+          if (dx > 72) {
+            if (practice) advanceAction?.();
+            else void rateAction?.(3);
+          } else if (dx < -72 && !practice) {
+            void rateAction?.(1);
+          }
+        };
+        card.addEventListener("touchend", finishTouch, { passive: true, signal: cs });
+        card.addEventListener("touchcancel", finishTouch, { passive: true, signal: cs });
+        return { answer, actions, error, touchHint };
       }
       function control(parent, label, action, cs, hint, options = {}) {
         const wrapper = el("div", "fc-rating"); parent.append(wrapper);
@@ -120,12 +184,14 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         const cs = reset(), index = practiceIndex, cue = practiceCards[index];
         if (!cue) { footer.append(el("p", "fc-review-meta", "Practice complete.")); return; }
         const remaining = practiceCards.length - index - 1;
-        const { answer, actions } = question(cue, cs, `${remaining} ${remaining === 1 ? 'card' : 'cards'} remaining`);
+        const { answer, actions, touchHint } = question(cue, cs, `${remaining} ${remaining === 1 ? 'card' : 'cards'} remaining`);
         let revealButton;
         revealAction = () => {
           if (revealed || cs.aborted || index !== practiceIndex) return;
           focusOwned(); revealed = true;
-          title.textContent = cue.propositionName; title.hidden = false;
+          card.dataset.revealed = "1";
+          touchHint.textContent = "Swipe → for next card";
+          setCardTitle(cue.propositionName, cs);
           markdown(answer, cue.answer, cs);
           revealButton.dispose(); actions.replaceChildren();
           advanceAction = () => {
@@ -158,7 +224,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
             return;
           }
           const ticket = result.ticket;
-          const { answer, actions, error } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
+          const { answer, actions, error, touchHint } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
           if (lastReviewId) {
             undoAction = async () => {
               if (!lastReviewId || cs.aborted) return;
@@ -188,7 +254,9 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
               const result = await ctx.call("reveal-review", { ticketId: ticket.id });
               if (cs.aborted) return;
               revealed = true; error.textContent = "";
-              title.textContent = ticket.propositionName; title.hidden = false;
+              card.dataset.revealed = "1";
+              touchHint.textContent = "Swipe ← Again · → Good";
+              setCardTitle(ticket.propositionName, cs);
               markdown(answer, result.answer, cs);
               focusOwned();
               revealButton.dispose(); actions.replaceChildren();

@@ -983,6 +983,29 @@ export class GraphCanvasRenderer {
 		this.markDirty();
 	}
 
+	/** Center the camera on a single node at a comfortable readable zoom and
+	 *  return its screen-space anchor (for Command Palette jump-to-concept). */
+	focusNode(nodeId: string): Pt | null {
+		const node = this.nodeById.get(nodeId);
+		if (!node) return null;
+		const w = this.canvas.clientWidth;
+		const h = this.canvas.clientHeight;
+		if (w < 10 || h < 10) return null;
+		const k = Math.max(this.transform.k, this.kFit > 0 ? this.kFit * 1.45 : 1.2);
+		const tx = w / 2 - node.x * k;
+		const ty = h * 0.44 - node.y * k;
+		this.zoomTarget = null;
+		this.hasFit = true;
+		this.restoredCameraPendingCheck = false;
+		select(this.canvas).call(
+			this.zoomBehavior.transform,
+			zoomIdentity.translate(tx, ty).scale(k),
+		);
+		this.selectedId = nodeId;
+		this.markDirty();
+		return { x: node.x * k + tx, y: node.y * k + ty };
+	}
+
 	/** Highlight lineage around the focused/selected node (v0.8). */
 	setSelectedId(id: string | null): void {
 		if (this.selectedId === id) return;

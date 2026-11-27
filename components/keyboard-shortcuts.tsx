@@ -161,8 +161,13 @@ export function KeyboardShortcuts() {
 					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
 			}
 		};
+		const onOpenCheat = () => handlersRef.current.setCheatOpen(true);
 		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
+		window.addEventListener("lh:open-cheat-sheet", onOpenCheat);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+			window.removeEventListener("lh:open-cheat-sheet", onOpenCheat);
+		};
 	}, [controller, manager]);
 
 	return <CheatSheet open={cheatOpen} onClose={() => setCheatOpen(false)} />;
@@ -222,10 +227,13 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 					</div>
 					<div className="flex flex-col gap-1">
 						{[
+							["Open command palette", "Mod + P"],
+							["Fit knowledge graph to view", "0 / Double-click"],
 							["Lasso multi-select nodes on graph", "Shift + Drag"],
 							["Undo last flashcard rating", "Mod + Z"],
-							["Reveal flashcard answer", "Space / Enter"],
+							["Reveal flashcard answer", "Space / Tap card"],
 							["Grade flashcard (Again / Hard / Good / Easy)", "1 – 4"],
+							["Touch review gesture", "Swipe ← Again · → Good"],
 						].map(([label, keys]) => (
 							<div key={label} className="flex items-center justify-between gap-4 text-sm">
 								<span className="text-muted-foreground">{label}</span>

@@ -66,13 +66,13 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { GraphFolderFilterControl, useGraphFolderSelection } from "@/components/graph-folder-filter";
+import { GraphFolderFilterControl, useGraphFolderSelection, type GraphEpistemicCounts, type GraphEpistemicFilter } from "@/components/graph-folder-filter";
 import { useSourceDirectory } from "@/components/source-directory";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider } from "@/components/settings/controls";
 import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
+import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type EpistemicSnapshot, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
@@ -1103,6 +1103,8 @@ export function GraphView({
 	const { directory: sourceDirectoryState } = useSourceDirectory(true);
 	const organization = sourceDirectoryState?.organization;
 	const { selected: folderSelection, setSelected: setFolderSelection } = useGraphFolderSelection(organization);
+	const [epistemicFilter, setEpistemicFilter] = useState<GraphEpistemicFilter>("all");
+	const [epistemicSnapshot, setEpistemicSnapshot] = useState<EpistemicSnapshot | null>(null);
 	const listedFolders = useMemo(() => {
 		if (!organization || !snapshot) return new Set<string>();
 		const sources = new Set<string>();
@@ -1117,11 +1119,50 @@ export function GraphView({
 		nodeSources: snapshot.nodeSessions,
 		impLinks: snapshot.impLinks,
 	}), [organization, snapshot, folderSelection, listedFolders]);
-	const filtering = query.trim() !== "" || folderVisibleIds !== null;
-	// The id set that survives the current search AND folder filter —
-	// consumed by the visibility feed and the "no matches" hint.
-	const visibleIds = useMemo(() => snapshot ? graphVisibleIds(snapshot, query, folderVisibleIds) : new Set<string>(),
-		[snapshot, query, folderVisibleIds]);
+	const epistemicCounts = useMemo<GraphEpistemicCounts | null>(() => {
+		if (!epistemicSnapshot) return null;
+		let due = 0;
+		let fragile = 0;
+		let unpracticed = 0;
+		for (const node of Object.values(epistemicSnapshot.nodes)) {
+			if (node.flashcardStats.due || node.status === "decaying") due++;
+			if (node.status === "fragile" || node.status === "decaying" || node.status === "misconceived") fragile++;
+			if (node.status === "untested" || node.status === "lesson-active") unpracticed++;
+		}
+		return { due, fragile, unpracticed };
+	}, [epistemicSnapshot]);
+	const combinedFilterIds = useMemo(() => {
+		if (epistemicFilter === "all" || !epistemicSnapshot || !snapshot) return folderVisibleIds;
+		const matchedProps = new Set<string>();
+		for (const prop of snapshot.propositions) {
+			const st = epistemicSnapshot.nodes[prop.id];
+			if (!st) {
+				if (epistemicFilter === "unpracticed") matchedProps.add(prop.id);
+				continue;
+			}
+			const matches =
+				epistemicFilter === "due"
+					? st.flashcardStats.due || st.status === "decaying"
+					: epistemicFilter === "fragile"
+						? st.status === "fragile" || st.status === "decaying" || st.status === "misconceived"
+						: st.status === "untested" || st.status === "lesson-active";
+			if (matches) matchedProps.add(prop.id);
+		}
+		const keep = new Set<string>(matchedProps);
+		for (const imp of snapshot.impLinks) {
+			if (matchedProps.has(imp.conclusion) || imp.premises.some((p) => matchedProps.has(p))) {
+				keep.add(imp.id);
+			}
+		}
+		if (!folderVisibleIds) return keep;
+		const intersected = new Set<string>();
+		for (const id of keep) if (folderVisibleIds.has(id)) intersected.add(id);
+		return intersected;
+	}, [epistemicFilter, epistemicSnapshot, snapshot, folderVisibleIds]);
+	const filtering = query.trim() !== "" || combinedFilterIds !== null;
+	// The id set that survives the current search, folder, AND study-status filters.
+	const visibleIds = useMemo(() => snapshot ? graphVisibleIds(snapshot, query, combinedFilterIds) : new Set<string>(),
+		[snapshot, query, combinedFilterIds]);
 
 	// Fetch the derived graph. Re-runs when a background pipeline run
 	// finishes (refreshTick) — its merges just landed in the ledger.
@@ -1163,6 +1204,42 @@ export function GraphView({
 	useEffect(() => {
 		if (chainSelectOpen) setChainsOpen(true);
 	}, [chainSelectOpen]);
+	useEffect(() => {
+		let cancelled = false;
+		fetch("/api/epistemic", { cache: "no-store" })
+			.then((res) => (res.ok ? (res.json() as Promise<{ epistemic?: EpistemicSnapshot }>) : null))
+			.then((data) => {
+				if (!cancelled && data?.epistemic) setEpistemicSnapshot(data.epistemic);
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	}, [refreshTick]);
+	// Support Command Palette jump-to-concept links (`/?focus=<nodeId>`):
+	// center the camera on the node, open its detail card, and clear `?focus=`.
+	useEffect(() => {
+		if (typeof window === "undefined" || !window.location?.search || !snapshot || !rendererRef.current) return;
+		const params = new URLSearchParams(window.location.search);
+		const focusId = params.get("focus")?.trim();
+		if (!focusId) return;
+		const node = snapshot.nodes.find((n) => n.id === focusId);
+		if (!node) return;
+		params.delete("focus");
+		const nextSearch = params.toString();
+		const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+		window.history?.replaceState?.(window.history.state, "", nextUrl);
+		requestAnimationFrame(() => {
+			const anchor = rendererRef.current?.focusNode(node.id);
+			if (anchor) {
+				setSelected({
+					node,
+					sourceIds: snapshot.nodeSessions[node.id] ?? [],
+					anchor,
+				});
+			}
+		});
+	}, [snapshot]);
 	useEffect(() => {
 		let cancelled = false;
 		fetch("/api/graph")
@@ -1684,8 +1761,15 @@ export function GraphView({
 				    Import Notes always — the empty graph's entry point; search +
 				    settings only when nodes exist, fading in on their mount. */}
 				{folderFilterSlot && !isEmpty && organization && createPortal(
-					<GraphFolderFilterControl organization={organization} listed={listedFolders}
-						selected={folderSelection} onChange={setFolderSelection} />,
+					<GraphFolderFilterControl
+						organization={organization}
+						listed={listedFolders}
+						selected={folderSelection}
+						onChange={setFolderSelection}
+						epistemicFilter={epistemicFilter}
+						onEpistemicFilterChange={setEpistemicFilter}
+						epistemicCounts={epistemicCounts}
+					/>,
 					folderFilterSlot,
 				)}
 				<GraphChromeRow
