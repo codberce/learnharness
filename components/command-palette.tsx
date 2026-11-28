@@ -360,10 +360,10 @@ export function CommandPalette() {
 						headers: { "content-type": "application/json" },
 						body: JSON.stringify({ limit: 8 }),
 					})
-						.then((res) => (res.ok ? (res.json() as Promise<{ id?: string }>) : null))
+						.then((res) => (res.ok ? (res.json() as Promise<{ id?: string; resumed?: boolean }>) : null))
 						.then((data) => {
 							if (data?.id) {
-								stashOpeningPrompt(data.id, "Start practice.");
+								if (!data.resumed) stashOpeningPrompt(data.id, "Start practice.");
 								router.push(`/chat/${data.id}`);
 							}
 						})

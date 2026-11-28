@@ -6,7 +6,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
-import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { DumbbellIcon, FolderPlusIcon, ListChecksIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { stashOpeningPrompt } from "@/components/opening-prompt";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
@@ -591,9 +592,35 @@ function SessionsSidebar() {
 		}
 		setFolderOpen(id, !openFolders.has(id));
 	}, [searching, query, openFolders, setFolderOpen]);
+	const [startingDaily, setStartingDaily] = useState(false);
+	const openDailyPractice = useCallback(async () => {
+		if (startingDaily) return;
+		setStartingDaily(true);
+		try {
+			const res = await fetch("/api/practice/daily-queue", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ limit: 8 }),
+			});
+			const body = (await res.json().catch(() => ({}))) as { id?: string; resumed?: boolean };
+			if (res.ok && body.id) {
+				if (!body.resumed) stashOpeningPrompt(body.id, "Start practice.");
+				closeMobile();
+				router.push(`/chat/${body.id}`);
+			}
+		} catch {
+			// quiet fallback
+		} finally {
+			setStartingDaily(false);
+		}
+	}, [startingDaily, closeMobile, router]);
+
 	const tree = useMemo(() => {
 		if (!chats) return null;
-		const include = kindFilter === "all" ? undefined : (c: ChatListItem) => (c.kind ?? "teach") === kindFilter;
+		const include = (c: ChatListItem) => {
+			if (c.daily) return false;
+			return kindFilter === "all" ? true : (c.kind ?? "teach") === kindFilter;
+		};
 		return buildSessionTree(chats, organization, { query, include });
 	}, [chats, kindFilter, organization, query]);
 	const rows = useMemo(() => tree && flattenSessionTree(tree, isFolderOpen), [tree, isFolderOpen]);
@@ -606,6 +633,7 @@ function SessionsSidebar() {
 		return fullTextHits.filter((hit) => {
 			if (hit.kind !== "session" || shownIds.has(hit.id)) return false;
 			const chat = chatById.get(hit.id);
+			if (chat?.daily) return false;
 			if (chat && kindFilter !== "all" && (chat.kind ?? "teach") !== kindFilter) return false;
 			return true;
 		});
@@ -1061,6 +1089,17 @@ function SessionsSidebar() {
 						<DumbbellIcon className="size-3 shrink-0" />
 						<span className="min-w-0 truncate">Practice</span>
 						<span className="sr-only">create a new practice session</span>
+					</button>
+					<button
+						type="button"
+						data-testid="sidebar-daily-practice"
+						title="Daily practice"
+						disabled={startingDaily}
+						onClick={() => void openDailyPractice()}
+						className="flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+					>
+						<ListChecksIcon className="size-3 shrink-0" />
+						<span className="min-w-0 truncate">{startingDaily ? "Opening…" : "Daily practice"}</span>
 					</button>
 				</PluginSidebarActions>
 

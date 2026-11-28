@@ -165,9 +165,9 @@ export function Home({
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ limit: 8 }),
 			});
-			const body = (await res.json().catch(() => ({}))) as { id?: string };
+			const body = (await res.json().catch(() => ({}))) as { id?: string; resumed?: boolean };
 			if (res.ok && body.id) {
-				stashOpeningPrompt(body.id, "Start practice.");
+				if (!body.resumed) stashOpeningPrompt(body.id, "Start practice.");
 				router.push(`/chat/${body.id}`);
 				return;
 			}

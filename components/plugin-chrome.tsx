@@ -8,7 +8,7 @@ import type { FrontendPlugin } from "@/components/plugin-manager";
 import { usePlugins } from "@/components/plugins";
 import { useSidebar } from "@/components/sidebar";
 import { useInteractionLayers } from "@/components/interaction-layers";
-import { useServerEvent } from "@/components/server-events";
+import { useOptionalServerEvent } from "@/components/server-events";
 import { MenuShell } from "@/components/menu-shell";
 import { Hint } from "@/components/ui/hint";
 
@@ -109,8 +109,8 @@ function useFlashcardsDueCount(enabled: boolean): number | null {
 		document.addEventListener("visibilitychange", onVis);
 		return () => document.removeEventListener("visibilitychange", onVis);
 	}, [enabled, refresh]);
-	useServerEvent("activity-changed", () => void refresh());
-	useServerEvent("plugin-message", (ev) => {
+	useOptionalServerEvent("activity-changed", () => void refresh());
+	useOptionalServerEvent("plugin-message", (ev) => {
 		if (ev.pluginId === "flashcards") void refresh();
 	});
 	return dueCount;

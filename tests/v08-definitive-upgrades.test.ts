@@ -230,4 +230,17 @@ describe("mixed quizzing & settings body persistence", () => {
 		const sanitized = sanitizeUserSettings({ version: 1, agent: { quizzing: "mixed" } });
 		assert.equal(sanitized?.agent?.quizzing, "mixed");
 	});
+
+	it("daily practice chats persist daily:true across getChat and listChats", () => {
+		const daily = chatStore.createChat("Daily Practice · Test", "practice", { daily: true });
+		try {
+			assert.equal(daily.daily, true);
+			assert.equal(chatStore.getChat(daily.id)?.daily, true);
+			const listed = chatStore.listChats().find((c) => c.id === daily.id);
+			assert.ok(listed, "daily chat appears in listChats for reuse lookup");
+			assert.equal(listed.daily, true, "daily flag preserved in ChatSummary / SQLite index");
+		} finally {
+			chatStore.deleteChat(daily.id);
+		}
+	});
 });

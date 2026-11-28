@@ -48,6 +48,7 @@ function openIndex(dbPath = PATHS.indexDb, createIfMissing = true): DatabaseSync
 				id TEXT PRIMARY KEY,
 				title TEXT NOT NULL,
 				kind TEXT NOT NULL,
+				daily INTEGER NOT NULL DEFAULT 0,
 				created_at TEXT NOT NULL,
 				updated_at TEXT NOT NULL,
 				message_count INTEGER NOT NULL,
@@ -81,6 +82,10 @@ function openIndex(dbPath = PATHS.indexDb, createIfMissing = true): DatabaseSync
 				tokenize='porter unicode61'
 			);
 		`);
+		const chatCols = db.prepare(`PRAGMA table_info(chat_index)`).all() as Array<{ name: string }>;
+		if (!chatCols.some((c) => c.name === "daily")) {
+			db.exec(`ALTER TABLE chat_index ADD COLUMN daily INTEGER NOT NULL DEFAULT 0`);
+		}
 		handles().set(resolved, { db, dbPath: resolved });
 		return db;
 	} catch {
@@ -141,11 +146,12 @@ export function indexChatRecord(record: ChatRecord, mtimeMs: number, dbPath = PA
 	try {
 		const summary = deriveChatSummary(record);
 		db.prepare(`
-			INSERT INTO chat_index (id, title, kind, created_at, updated_at, message_count, phase, pending_question, pending_problem, mtime_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO chat_index (id, title, kind, daily, created_at, updated_at, message_count, phase, pending_question, pending_problem, mtime_ms)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				title = excluded.title,
 				kind = excluded.kind,
+				daily = excluded.daily,
 				created_at = excluded.created_at,
 				updated_at = excluded.updated_at,
 				message_count = excluded.message_count,
@@ -157,6 +163,7 @@ export function indexChatRecord(record: ChatRecord, mtimeMs: number, dbPath = PA
 			summary.id,
 			summary.title,
 			summary.kind,
+			summary.daily ? 1 : 0,
 			summary.createdAt,
 			summary.updatedAt,
 			summary.messageCount,
@@ -238,13 +245,14 @@ export function listChatsIndexed(
 		}
 
 		const result = db.prepare(`
-			SELECT id, title, kind, created_at, updated_at, message_count, phase, pending_question, pending_problem
+			SELECT id, title, kind, daily, created_at, updated_at, message_count, phase, pending_question, pending_problem
 			FROM chat_index
 			ORDER BY updated_at DESC
 		`).all() as Array<{
 			id: string;
 			title: string;
 			kind: string;
+			daily: number;
 			created_at: string;
 			updated_at: string;
 			message_count: number;
@@ -257,6 +265,7 @@ export function listChatsIndexed(
 			id: r.id,
 			title: r.title,
 			kind: r.kind as ChatSummary["kind"],
+			...(r.daily === 1 ? { daily: true } : {}),
 			createdAt: r.created_at,
 			updatedAt: r.updated_at,
 			messageCount: r.message_count,
