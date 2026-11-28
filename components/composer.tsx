@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { ArrowRightIcon, ImagePlusIcon, CornerDownLeftIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArrowRightIcon, CameraIcon, ImagePlusIcon, CornerDownLeftIcon, SquareIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
@@ -178,7 +178,8 @@ export function Composer({
 	};
 	const ownInputRef = useRef<HTMLDivElement>(null);
 	const editorRef = inputRef ?? ownInputRef;
-	const cameraInputRef = useRef<HTMLInputElement>(null);
+	const cameraCaptureRef = useRef<HTMLInputElement>(null);
+	const photoPickerRef = useRef<HTMLInputElement>(null);
 	const handleImageFiles = async (fileList: FileList | null) => {
 		if (!fileList || fileList.length === 0 || !onCaptureImage) return;
 		const normalized = await normalizeImageFiles(fileList, capturedImages.length);
@@ -253,7 +254,29 @@ export function Composer({
 			{onCaptureImage && (
 				<>
 					<input
-						ref={cameraInputRef}
+						ref={cameraCaptureRef}
+						type="file"
+						accept="image/*"
+						capture="environment"
+						className="hidden"
+						data-testid="composer-camera-input"
+						onChange={(e) => {
+							void handleImageFiles(e.target.files);
+							e.target.value = "";
+						}}
+					/>
+					<button
+						type="button"
+						data-testid="composer-take-photo"
+						aria-label="Take photo"
+						title="Take photo"
+						onClick={() => cameraCaptureRef.current?.click()}
+						className="hidden max-md:flex [@media(pointer:coarse)]:flex size-9 sm:size-10 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					>
+						<CameraIcon className="size-4" />
+					</button>
+					<input
+						ref={photoPickerRef}
 						type="file"
 						accept="image/*"
 						multiple
@@ -268,8 +291,8 @@ export function Composer({
 						data-testid="mobile-camera-capture"
 						aria-label="Upload photos or images"
 						title="Upload photos or images (up to 20)"
-						onClick={() => cameraInputRef.current?.click()}
-						className="flex size-10 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						onClick={() => photoPickerRef.current?.click()}
+						className="flex size-9 sm:size-10 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						<ImagePlusIcon className="size-4" />
 					</button>

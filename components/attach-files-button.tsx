@@ -2,7 +2,7 @@
 
 import { cloneElement, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Loader2Icon, PaperclipIcon } from "lucide-react";
+import { CameraIcon, Loader2Icon, PaperclipIcon } from "lucide-react";
 import { directoryReferencePath, quoteFilePath } from "@/src/core";
 import { Hint } from "@/components/ui/hint";
 import { INSERT_FILE_PATHS_EVENT } from "@/components/path-input";
@@ -93,8 +93,10 @@ export function AttachFilesButton({
 }) {
 	const controller = useOptionalInteractionLayers();
 	const pickerRef = useRef<HTMLInputElement>(null);
+	const cameraPickerRef = useRef<HTMLInputElement>(null);
 	const desktop = useDesktopPaths();
 	const canAttach = desktop || allowRemoteUpload;
+	const hasMenu = desktop || allowRemoteUpload;
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const popupRef = useRef<HTMLDivElement>(null);
 	const choosingFolder = useRef(false);
@@ -120,7 +122,7 @@ export function AttachFilesButton({
 						const file = files[idx]!;
 						try {
 							const form = new FormData();
-							form.append("file", file);
+							form.append("file", file, file.name || `photo-${Date.now()}.jpg`);
 							const res = await fetch("/api/attachments/upload", { method: "POST", body: form });
 							const data = (await res.json().catch(() => ({}))) as { paths?: string[]; error?: string };
 							if (!res.ok || !Array.isArray(data.paths) || data.paths.length === 0) {
@@ -214,23 +216,36 @@ export function AttachFilesButton({
 					}
 				}}
 			/>
-			<Hint label={desktop ? "Attach files or a folder" : allowRemoteUpload ? "Upload files (any number)" : BROWSER_NOTICE}>
+			{!desktop && allowRemoteUpload && (
+				<input
+					ref={cameraPickerRef}
+					type="file"
+					accept="image/*"
+					capture="environment"
+					hidden
+					data-testid="attach-camera-input"
+					onChange={(e) => {
+						const picked = Array.from(e.currentTarget.files ?? []);
+						e.currentTarget.value = "";
+						if (picked.length === 0) return;
+						void uploadRemoteFiles(picked);
+					}}
+				/>
+			)}
+			<Hint label={desktop ? "Attach files or a folder" : allowRemoteUpload ? "Take photo or upload files" : BROWSER_NOTICE}>
 				<button
 					ref={buttonRef}
 					type="button"
 					aria-label={uploading ? "Uploading files…" : "Attach files"}
 					aria-disabled={!canAttach || uploading}
-					aria-haspopup={desktop ? "menu" : undefined}
-					aria-expanded={desktop ? open : undefined}
+					aria-haspopup={hasMenu ? "menu" : undefined}
+					aria-expanded={hasMenu ? open : undefined}
 					data-testid="attach-files"
 					onClick={() => {
 						if (uploading) return;
-						if (desktop) {
+						if (hasMenu) {
 							setNotice("");
 							setOpen(!open);
-						} else if (allowRemoteUpload) {
-							setNotice("");
-							pickerRef.current?.click();
 						}
 					}}
 					className="flex size-10 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground"
@@ -239,7 +254,7 @@ export function AttachFilesButton({
 				</button>
 			</Hint>
 			{(open || notice) && <AttachmentPopup anchorRef={buttonRef} rootRef={popupRef} open={open} close={() => setOpen(false)}><div ref={popupRef} role={open ? "menu" : "status"}
-				aria-label={open ? "Attach files or a folder" : undefined}
+				aria-label={open ? (desktop ? "Attach files or a folder" : "Take photo or choose files") : undefined}
 				data-testid="attachment-popup"
 				style={{ position: "fixed", zIndex: 60, ...(placement ?? { left: 0, top: 0, visibility: "hidden" }), overflowY: "auto" }}
 				className={open ? "w-max rounded-lg border bg-card p-1 shadow-lg" : "w-64 rounded-lg border bg-card p-2 text-xs text-muted-foreground shadow-lg"}
@@ -249,12 +264,25 @@ export function AttachFilesButton({
 					const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : event.key === "ArrowDown" ? (index + 1) % buttons.length : event.key === "ArrowUp" ? (index - 1 + buttons.length) % buttons.length : -1;
 					if (next >= 0) { event.preventDefault(); buttons[next]?.focus(); }
 				}}>
-				{open ? <>
-					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
-						onClick={() => { setOpen(false); pickerRef.current?.click(); }}>Files</button>
-					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
-						onClick={() => { void chooseFolder(); }}>Folder</button>
-				</> : notice}
+				{open ? (
+					desktop ? <>
+						<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
+							onClick={() => { setOpen(false); pickerRef.current?.click(); }}>Files</button>
+						<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
+							onClick={() => { void chooseFolder(); }}>Folder</button>
+					</> : <>
+						<button type="button" role="menuitem" data-testid="attach-take-photo" className="flex w-full items-center gap-1.5 rounded px-2.5 py-1.5 text-left text-xs hover:bg-accent"
+							onClick={() => { setOpen(false); cameraPickerRef.current?.click(); }}>
+							<CameraIcon className="size-3.5 text-muted-foreground" />
+							Take photo
+						</button>
+						<button type="button" role="menuitem" data-testid="attach-choose-files" className="flex w-full items-center gap-1.5 rounded px-2.5 py-1.5 text-left text-xs hover:bg-accent"
+							onClick={() => { setOpen(false); pickerRef.current?.click(); }}>
+							<PaperclipIcon className="size-3.5 text-muted-foreground" />
+							Choose files
+						</button>
+					</>
+				) : notice}
 			</div></AttachmentPopup>}
 		</div>
 	);

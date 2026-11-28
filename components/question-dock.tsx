@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
-import { ArrowDownIcon, ChevronRightIcon, ImagePlusIcon, PlayIcon, XIcon } from "lucide-react";
+import { ArrowDownIcon, CameraIcon, ChevronRightIcon, ImagePlusIcon, PlayIcon, XIcon } from "lucide-react";
 import { normalizeImageFiles, type CapturedImage } from "@/lib/image-capture";
 import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
@@ -467,6 +467,7 @@ function QuestionDockForm({
 	const [dockImages, setDockImages] = useState<CapturedImage[]>([]);
 	const dockImagesRef = useRef<CapturedImage[]>(dockImages);
 	dockImagesRef.current = dockImages;
+	const cameraInputRef = useRef<HTMLInputElement>(null);
 	const photoInputRef = useRef<HTMLInputElement>(null);
 	const handleImageFiles = async (files: FileList | File[] | null) => {
 		if (!files || files.length === 0) return;
@@ -1252,7 +1253,30 @@ function QuestionDockForm({
 						/>
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
-						<div className="flex items-center gap-1.5">
+						<div className="flex items-center gap-1">
+							<input
+								ref={cameraInputRef}
+								type="file"
+								accept="image/*"
+								capture="environment"
+								className="hidden"
+								data-testid="question-camera-input"
+								onChange={(e) => {
+									void handleImageFiles(e.target.files);
+									e.target.value = "";
+								}}
+							/>
+							<button
+								type="button"
+								aria-label="Take photo of work"
+								title="Take photo of work"
+								data-testid="question-photo-camera"
+								disabled={compactionRunning || preparing}
+								onClick={() => cameraInputRef.current?.click()}
+								className="hidden max-md:flex [@media(pointer:coarse)]:flex size-8 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+							>
+								<CameraIcon className="size-4" />
+							</button>
 							<input
 								ref={photoInputRef}
 								type="file"

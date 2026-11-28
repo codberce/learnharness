@@ -81,6 +81,26 @@ describe("Composer", () => {
 		assert.ok(html.includes('aria-label="Stop"'), "stop wins the empty lane mid-turn");
 		assert.ok(!html.includes('data-testid="next-problem-button"'), "no next morph mid-turn");
 	});
+
+	it("renders direct camera capture (capture=environment) alongside multi-photo gallery and remote camera attach", () => {
+		const html = renderToStaticMarkup(
+			<Composer
+				busy={false}
+				value=""
+				onChange={() => {}}
+				onSend={() => {}}
+				onStop={() => {}}
+				canSend={false}
+				onCaptureImage={() => {}}
+				allowRemoteUpload
+			/>,
+		);
+		assert.ok(html.includes('data-testid="composer-take-photo"'), "direct Take photo button rendered");
+		assert.ok(html.includes('data-testid="composer-camera-input"'), "direct camera file input rendered");
+		assert.ok(html.includes('capture="environment"'), "camera input requests rear camera capture");
+		assert.ok(html.includes('data-testid="mobile-camera-capture"'), "gallery multi-photo picker still rendered");
+		assert.ok(html.includes('data-testid="attach-camera-input"'), "remote attach button includes camera capture input");
+	});
 });
 
 // The Enter decision (composer steering, 2026-10-03): while a turn runs,

@@ -15,8 +15,17 @@ export interface CapturedImage {
 export const MAX_CAPTURE_SIDE = 1600;
 export const MAX_CAPTURED_IMAGES = 20;
 
+function isLikelyImageFile(file: File): boolean {
+	if (file.type && file.type.startsWith("image/")) return true;
+	// Mobile WebView camera captures (e.g. content://...capture.jpg) can arrive with an empty or generic MIME type.
+	if (!file.type || file.type === "application/octet-stream") {
+		return file.name === "" || /\.(?:jpe?g|png|webp|gif|heic|heif|bmp|avif)$/i.test(file.name);
+	}
+	return false;
+}
+
 export async function normalizeImageFile(file: File): Promise<CapturedImage | null> {
-	if (!file.type.startsWith("image/")) return null;
+	if (!isLikelyImageFile(file)) return null;
 	if (typeof createImageBitmap === "function" && typeof document !== "undefined") {
 		try {
 			const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });

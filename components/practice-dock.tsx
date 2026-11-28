@@ -2,7 +2,7 @@
 
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ViewReaderRef } from "./session-view-readers";
-import { ChevronRightIcon, ImagePlusIcon, XIcon } from "lucide-react";
+import { CameraIcon, ChevronRightIcon, ImagePlusIcon, XIcon } from "lucide-react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
@@ -73,6 +73,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 	const [dockImages, setDockImages] = useState<CapturedImage[]>([]);
 	const dockImagesRef = useRef<CapturedImage[]>(dockImages);
 	dockImagesRef.current = dockImages;
+	const cameraInputRef = useRef<HTMLInputElement>(null);
 	const photoInputRef = useRef<HTMLInputElement>(null);
 	const handleImageFiles = async (files: FileList | File[] | null) => {
 		if (!files || files.length === 0) return;
@@ -265,9 +266,32 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				    one p-1 row. Corner radii concentric: shell 16 − m-1.5 (6) =
 				    field 10 − p-1 (4) = button 6. */}
 				<div className="flex items-center justify-between gap-2 p-1">
-					<div className="flex items-center gap-1.5">
+					<div className="flex items-center gap-1">
 						{!customInput && (
 							<>
+								<input
+									ref={cameraInputRef}
+									type="file"
+									accept="image/*"
+									capture="environment"
+									className="hidden"
+									data-testid="practice-camera-input"
+									onChange={(e) => {
+										void handleImageFiles(e.target.files);
+										e.target.value = "";
+									}}
+								/>
+								<button
+									type="button"
+									aria-label="Take photo of work"
+									title="Take photo of work"
+									data-testid="practice-photo-camera"
+									disabled={compactionRunning || preparing}
+									onClick={() => cameraInputRef.current?.click()}
+									className="hidden max-md:flex [@media(pointer:coarse)]:flex size-8 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+								>
+									<CameraIcon className="size-4" />
+								</button>
 								<input
 									ref={photoInputRef}
 									type="file"
