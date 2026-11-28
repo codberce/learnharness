@@ -279,6 +279,7 @@ export function Chat({
 	initiallyCompacting = false,
 	initialConfigured = false,
 	kind = "teach",
+	daily = false,
 }: {
 	chatId: string;
 	title: string;
@@ -289,6 +290,9 @@ export function Chat({
 	 *  renders no phase chip (no probe→teach arc applies) and a Practice
 	 *  tag rides the header instead. */
 	kind?: "teach" | "practice" | "teachback";
+	/** True when this session is a Daily Adaptive Practice run isolated from
+	 *  the sidebar's project list. */
+	daily?: boolean;
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
 	 * (navigated away mid-turn, returned while in flight). */
@@ -750,8 +754,12 @@ export function Chat({
 	const prepareBuiltin: PrepareBuiltinSubmission = ({ question, capture, isCurrent }: BuiltinSubmissionCapture) => {
 		const target = builtinTarget(question), original = pending;
 		if (!target || !original || busyRef.current || compacting) return;
+		// Preserve native confidenceTouched across the strict plugin submission
+		// boundary so untouched default-50% quiz sliders stay excluded from calibration.
+		let capturedConfidenceTouched: boolean | undefined;
 		void runSubmission(target, () => {
 			const raw = capture();
+			capturedConfidenceTouched = raw.confidenceTouched;
 			saveQuestionDraft(original.key, { readingThinking: readingThinkingRef.current });
 			return { type: "answer", answer: {
 				...(raw.dontKnow !== undefined ? { dontKnow: raw.dontKnow } : {}), ...(raw.values !== undefined ? { values: raw.values } : {}),
@@ -764,7 +772,15 @@ export function Chat({
 		}, async (prepared, attempt) => {
 			if (prepared.type !== "answer") return false;
 			const raw = validatePluginBuiltinSubmissionAnswer(question, prepared.answer);
-			const answer = buildAnswer(question, { ...raw, ...(prepared.thinking.text ? { thinking: prepared.thinking.text } : {}), ...(requiresReveal && prepared.readingThinking.text ? { readingThinking: prepared.readingThinking.text } : {}) }, original.tool);
+			const confidenceTouched =
+				question.kind === "quiz" && raw.dontKnow !== true && raw.confidence !== undefined
+					? capturedConfidenceTouched === false && raw.confidence === 50
+						? false
+						: capturedConfidenceTouched === true || raw.confidence !== 50
+							? true
+							: undefined
+					: undefined;
+			const answer = buildAnswer(question, { ...raw, ...(confidenceTouched !== undefined ? { confidenceTouched } : {}), ...(prepared.thinking.text ? { thinking: prepared.thinking.text } : {}), ...(requiresReveal && prepared.readingThinking.text ? { readingThinking: prepared.readingThinking.text } : {}) }, original.tool);
 			const images = submissionImages(prepared, target.channels);
 			// Save newer native edits without changing the prepared payload.
 			capture(); saveQuestionDraft(original.key, { readingThinking: readingThinkingRef.current });
@@ -885,6 +901,23 @@ export function Chat({
 			console.error("branch session failed:", err);
 		}
 	}, [chatId, router]);
+	const startFreshDailySet = useCallback(async () => {
+		try {
+			const res = await fetch("/api/practice/daily-queue", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ limit: 8, fresh: true }),
+			});
+			if (!res.ok) return;
+			const data = (await res.json()) as { id?: string };
+			if (data.id) {
+				stashOpeningPrompt(data.id, "Start practice.");
+				router.push(`/chat/${data.id}`);
+			}
+		} catch (err) {
+			console.error("fresh daily practice failed:", err);
+		}
+	}, [router]);
 	const [ttsEnabled, setTtsEnabled] = useState(false);
 	useEffect(() => {
 		try {
@@ -1976,7 +2009,7 @@ export function Chat({
 							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground"
 						>
 							<DumbbellIcon className="size-3" />
-							Practice
+							{daily ? "Daily practice" : "Practice"}
 						</span>
 					) : (
 						<PhaseChip phase={phases.at(-1) ?? "probe"} />
@@ -2034,6 +2067,20 @@ export function Chat({
 									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 								>
 									Generate flashcards…
+								</button>
+							)}
+							{daily && (
+								<button
+									type="button"
+									role="menuitem"
+									data-testid="session-menu-new-daily-set"
+									onClick={() => {
+										setSessionMenuOpen(false);
+										void startFreshDailySet();
+									}}
+									className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+								>
+									New daily set
 								</button>
 							)}
 							<button

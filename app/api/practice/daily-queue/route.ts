@@ -76,7 +76,7 @@ export async function POST(req: Request) {
 	const title =
 		typeof body.title === "string" && body.title.trim()
 			? body.title.trim()
-			: `Daily Practice · ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+			: `Daily Practice · ${new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
 	const chat = createChat(title, "practice", { daily: !explicitNodes });
 	const strong = readSettingsRecord()?.models?.strong;
 	if (strong?.model) {

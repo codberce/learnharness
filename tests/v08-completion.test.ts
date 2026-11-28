@@ -124,7 +124,7 @@ describe("v0.8 completion suite", () => {
 		assert.ok(candidates.some((c) => c.nodeId === "n2"));
 		const prompt = formatRetrievalWarmupPrompt(candidates);
 		assert.ok(prompt, "expected warmup prompt string");
-		assert.match(prompt, /Retrieval Warmup/i);
+		assert.match(prompt, /Related Prior Propositions/i);
 		assert.match(prompt, /Eigenvalue equation/);
 		assert.match(prompt, /42%/);
 	});

@@ -26,7 +26,7 @@ import { NewFolderRow, SidebarFolderRow, SidebarFolderRule, SIDEBAR_COMPACT_ROW,
 import { useAppearance } from "@/components/settings/appearance";
 import { SourceDragRow } from "@/components/source-folder-tree";
 import { OverlayScrollArea } from "@/components/overlay-scroll";
-import { useServerEvent, useServerResync } from "@/components/server-events";
+import { useOptionalServerEvent, useServerEvent, useServerResync } from "@/components/server-events";
 import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
@@ -593,23 +593,54 @@ function SessionsSidebar() {
 		setFolderOpen(id, !openFolders.has(id));
 	}, [searching, query, openFolders, setFolderOpen]);
 	const [startingDaily, setStartingDaily] = useState(false);
+	const [dailyQueueCount, setDailyQueueCount] = useState<number | null>(null);
+	const [dailyError, setDailyError] = useState<string | null>(null);
+	const refreshDailyCount = useCallback(async () => {
+		try {
+			const res = await fetch("/api/epistemic", { cache: "no-store" });
+			if (!res.ok) return;
+			const data = (await res.json()) as { epistemic?: { dailyQueue?: unknown[] } };
+			if (Array.isArray(data?.epistemic?.dailyQueue)) {
+				setDailyQueueCount(data.epistemic.dailyQueue.length);
+			}
+		} catch {
+			// quiet best-effort
+		}
+	}, []);
+	useEffect(() => {
+		void refreshDailyCount();
+		const onVis = () => { if (document.visibilityState === "visible") void refreshDailyCount(); };
+		document.addEventListener("visibilitychange", onVis);
+		return () => document.removeEventListener("visibilitychange", onVis);
+	}, [refreshDailyCount]);
+	useOptionalServerEvent("activity-changed", () => void refreshDailyCount());
+	useOptionalServerEvent("plugin-message", (ev) => {
+		if (ev.pluginId === "flashcards") void refreshDailyCount();
+	});
+	const onDailyChat = useMemo(
+		() => Boolean(chats?.some((c) => c.daily && pathname === `/chat/${c.id}`)),
+		[chats, pathname],
+	);
 	const openDailyPractice = useCallback(async () => {
 		if (startingDaily) return;
 		setStartingDaily(true);
+		setDailyError(null);
 		try {
 			const res = await fetch("/api/practice/daily-queue", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ limit: 8 }),
 			});
-			const body = (await res.json().catch(() => ({}))) as { id?: string; resumed?: boolean };
+			const body = (await res.json().catch(() => ({}))) as { id?: string; resumed?: boolean; error?: string };
 			if (res.ok && body.id) {
 				if (!body.resumed) stashOpeningPrompt(body.id, "Start practice.");
 				closeMobile();
 				router.push(`/chat/${body.id}`);
+				return;
 			}
+			setDailyError(body.error || "Could not start daily practice.");
 		} catch {
-			// quiet fallback
+			setDailyError("Could not reach server to start daily practice.");
 		} finally {
 			setStartingDaily(false);
 		}
@@ -1093,15 +1124,32 @@ function SessionsSidebar() {
 					<button
 						type="button"
 						data-testid="sidebar-daily-practice"
-						title="Daily practice"
-						disabled={startingDaily}
+						title={dailyQueueCount === 0 ? "Daily practice (no graph concepts yet)" : "Daily practice"}
+						disabled={startingDaily || (dailyQueueCount === 0 && !onDailyChat)}
 						onClick={() => void openDailyPractice()}
-						className="flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+						className={cn(
+							"flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
+							onDailyChat ? "bg-accent text-foreground" : "text-muted-foreground",
+						)}
 					>
 						<ListChecksIcon className="size-3 shrink-0" />
 						<span className="min-w-0 truncate">{startingDaily ? "Opening…" : "Daily practice"}</span>
+						{dailyQueueCount !== null && dailyQueueCount > 0 && (
+							<span
+								data-testid="sidebar-daily-practice-badge"
+								className="ml-auto shrink-0 tabular-nums text-[11px] font-normal tracking-normal text-muted-foreground/80"
+							>
+								{Math.min(dailyQueueCount, 8)}
+							</span>
+						)}
 					</button>
 				</PluginSidebarActions>
+				{dailyError && (
+					<div role="alert" data-testid="sidebar-daily-error" className="mx-3 mb-2 flex items-start gap-2 text-xs text-error">
+						<span className="min-w-0 flex-1">{dailyError}</span>
+						<button type="button" onClick={() => setDailyError(null)} className="shrink-0 text-muted-foreground hover:text-foreground">Dismiss</button>
+					</div>
+				)}
 
 				<div className="mx-3 mb-2 flex items-center gap-2">
 					<span className="text-xs uppercase tracking-widest text-muted-foreground/70">Sessions</span>

@@ -138,6 +138,7 @@ export function SuggestCardsDialog({
 				throw new Error(data.error || `Extraction failed (${res.status})`);
 			}
 			// Poll briefly for newly extracted propositions (up to ~20s).
+			let found = false;
 			for (let i = 0; i < 10; i++) {
 				await new Promise((r) => setTimeout(r, 2000));
 				const graphRes = await fetch("/api/graph", { cache: "no-store" });
@@ -146,9 +147,14 @@ export function SuggestCardsDialog({
 					propositions?: Array<{ id: string; provenance?: Array<{ chatId: string }> }>;
 				};
 				if ((g.propositions ?? []).some((n) => (n.provenance ?? []).some((p) => p.chatId === chatId))) {
+					found = true;
 					await loadSessionNodes();
 					break;
 				}
+			}
+			if (!found) {
+				await loadSessionNodes();
+				setError("Extraction is still running in the background — check the Activity bar and reopen once it finishes.");
 			}
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Could not start extraction.");
