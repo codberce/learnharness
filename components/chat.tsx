@@ -2009,7 +2009,7 @@ export function Chat({
 							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground"
 						>
 							<DumbbellIcon className="size-3" />
-							{daily ? "Daily practice" : "Practice"}
+							{daily ? "Daily" : "Practice"}
 						</span>
 					) : (
 						<PhaseChip phase={phases.at(-1) ?? "probe"} />

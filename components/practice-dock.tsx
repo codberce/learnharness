@@ -316,7 +316,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 								</button>
 							</>
 						)}
-						<span aria-hidden className="pl-0.5 text-xs text-muted-foreground">
+						<span aria-hidden className={cn("pl-0.5 text-xs text-muted-foreground", !compactionRunning && "hidden sm:inline")}>
 							{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 						</span>
 					</div>

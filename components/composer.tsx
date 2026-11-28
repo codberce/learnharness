@@ -188,7 +188,7 @@ export function Composer({
 	return (
 		<form
 			data-testid="composer"
-			className="flex items-end gap-1.5 p-1.5"
+			className="flex flex-col gap-1 p-1.5 sm:flex-row sm:items-end sm:gap-1.5"
 			onSubmit={(e) => {
 				e.preventDefault();
 				act();
@@ -251,6 +251,8 @@ export function Composer({
 				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 			/>
 			</div>
+			<div className="flex items-center justify-between gap-1.5 sm:contents">
+				<div className="flex items-center gap-1 sm:contents">
 			{onCaptureImage && (
 				<>
 					<input
@@ -299,6 +301,7 @@ export function Composer({
 				</>
 			)}
 			<AttachFilesButton editorRef={editorRef} allowRemoteUpload={allowRemoteUpload} />
+				</div>
 			{/* The button follows the text (owner report 2026-10-03): while
 				 a turn runs WITH text typed it stays the SEND affordance
 				 (click = steer — steering must be clickable, not Enter-only);
@@ -318,7 +321,7 @@ export function Composer({
 						type="submit"
 						data-testid="next-problem-button"
 						aria-label="Next problem"
-						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
+						className="flex h-9 sm:h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-3.5 sm:px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
 					>
 						Next problem
 						<ArrowRightIcon className="size-4" />
@@ -329,7 +332,7 @@ export function Composer({
 						aria-label={busy && !canSend ? "Stop" : "Send"}
 						disabled={!busy && !canSend}
 						className={cn(
-							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
+							"flex size-9 sm:size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
 							busy && !canSend
 								? "bg-secondary text-foreground hover:bg-accent"
 								: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
@@ -338,6 +341,7 @@ export function Composer({
 						{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
 					</button>
 				)}
+			</div>
 		</form>
 	);
 }
