@@ -74,5 +74,14 @@ export { claudeCodeInstallationResponse } from "./claude-code.ts";
 export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
 export { refreshGeminiSearchStatus } from "./gemini-search.ts";
+export {
+	geminiDictationConfigured,
+	isSilentWav,
+	MAX_GEMINI_AUDIO_BYTES,
+	pcm16ToWav,
+	refreshGeminiDictationStatus,
+	resetGeminiDictationState,
+	transcribeWithGeminiBridge,
+} from "./gemini-dictation.ts";
 export { getEpistemicSnapshot, readFlashcardSchedules, creditFlashcardsFromPractice, mintFlashcardCue } from "./epistemic-state.ts";
 export { saveUploadedAttachment, MAX_UPLOADED_ATTACHMENT_BYTES } from "./attachments.ts";

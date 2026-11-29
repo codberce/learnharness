@@ -216,6 +216,60 @@ function ensureAudioGraph(): { ctx: AudioContext; module: Promise<void> } {
 	return { ctx: sharedCtx, module: workletModule };
 }
 
+/** Max server-side dictation clip: 120s of 16kHz 16-bit mono PCM (~3.84 MB). */
+const MAX_SERVER_PCM_BYTES = 16_000 * 2 * 120;
+
+function toPcmBytes(buf: ArrayBuffer | ArrayBufferView): Uint8Array {
+	if (buf instanceof ArrayBuffer) return new Uint8Array(buf);
+	return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+}
+
+function encodePcm16Wav(chunks: readonly Uint8Array[], sampleRate = 16_000): Blob {
+	let total = 0;
+	for (const chunk of chunks) total += chunk.byteLength;
+	const evenLen = total - (total % 2);
+	const wav = new ArrayBuffer(44 + evenLen);
+	const view = new DataView(wav);
+	const bytes = new Uint8Array(wav);
+	const writeAscii = (offset: number, value: string) => {
+		for (let i = 0; i < value.length; i++) bytes[offset + i] = value.charCodeAt(i);
+	};
+	writeAscii(0, "RIFF");
+	view.setUint32(4, 36 + evenLen, true);
+	writeAscii(8, "WAVE");
+	writeAscii(12, "fmt ");
+	view.setUint32(16, 16, true);
+	view.setUint16(20, 1, true);
+	view.setUint16(22, 1, true);
+	view.setUint32(24, sampleRate, true);
+	view.setUint32(28, sampleRate * 2, true);
+	view.setUint16(32, 2, true);
+	view.setUint16(34, 16, true);
+	writeAscii(36, "data");
+	view.setUint32(40, evenLen, true);
+	let offset = 44;
+	let remaining = evenLen;
+	for (const chunk of chunks) {
+		if (remaining <= 0) break;
+		const len = Math.min(chunk.byteLength, remaining);
+		bytes.set(chunk.subarray(0, len), offset);
+		offset += len;
+		remaining -= len;
+	}
+	return new Blob([wav], { type: "audio/wav" });
+}
+
+async function isServerTranscribeAvailable(): Promise<boolean> {
+	try {
+		const res = await fetch("/api/stt/transcribe", { cache: "no-store" });
+		if (!res.ok) return false;
+		const data = (await res.json()) as { available?: unknown };
+		return data?.available === true;
+	} catch {
+		return false;
+	}
+}
+
 /** RMS (0..1) → normalized 0..1 across the audible dB window. */
 export function rmsToMeter(rms: number): number {
 	if (rms <= 0) return 0;
@@ -386,7 +440,16 @@ export function useDictation({ append, destination = "primary", disabled = false
 	/** Frames captured before the socket is OPEN (mitigation A): flushed in
 	 *  order on open; capped at 256 frames (≈32s) with the oldest dropped;
 	 *  cleared at teardown so a dead run's audio can't leak into the next. */
-	const pendingRef = useRef<ArrayBuffer[]>([]);
+	const pendingRef = useRef<Array<ArrayBuffer | ArrayBufferView>>([]);
+	/** Server-side transcription (local Google AI / Gemini bridge or Whisper)
+	 *  fallback when Deepgram is not configured. */
+	const serverModeRef = useRef(false);
+	const serverLangRef = useRef<DictationLanguage>("multi");
+	const recordedChunksRef = useRef<Uint8Array[]>([]);
+	const recordedBytesRef = useRef(0);
+	const transcribeAbortRef = useRef<AbortController | null>(null);
+	const serverMaxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const stopRef = useRef<() => void>(() => {});
 	const genRef = useRef(0); // stale-handler guard (dictate pattern)
 	const safetyRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const reconnectsRef = useRef(0);
@@ -427,6 +490,15 @@ export function useDictation({ append, destination = "primary", disabled = false
 			clearTimeout(safetyRef.current);
 			safetyRef.current = null;
 		}
+		if (serverMaxTimerRef.current) {
+			clearTimeout(serverMaxTimerRef.current);
+			serverMaxTimerRef.current = null;
+		}
+		transcribeAbortRef.current?.abort();
+		transcribeAbortRef.current = null;
+		serverModeRef.current = false;
+		recordedChunksRef.current = [];
+		recordedBytesRef.current = 0;
 		pendingRef.current = [];
 		for (const track of streamRef.current?.getTracks() ?? []) track.stop();
 		streamRef.current = null;
@@ -556,6 +628,9 @@ export function useDictation({ append, destination = "primary", disabled = false
 		appendFailureRef.current = null;
 		setPhase("connecting");
 		reconnectsRef.current = 0;
+		serverModeRef.current = false;
+		recordedChunksRef.current = [];
+		recordedBytesRef.current = 0;
 		bufferRef.current = []; // fresh run, fresh buffer (round 2)
 		pendingRef.current = []; // fresh run, fresh queue (mitigation A)
 		const gen = ++genRef.current;
@@ -601,16 +676,27 @@ export function useDictation({ append, destination = "primary", disabled = false
 			workletRef.current = worklet;
 			worklet.port.onmessage = (e) => {
 				if (gen !== genRef.current) return;
-				const msg = e.data as { type: string; rms?: number; buffer?: ArrayBuffer };
+				const msg = e.data as { type: string; rms?: number; buffer?: ArrayBuffer | ArrayBufferView };
 				if (msg.type === "level") {
 					levelRef.current = msg.rms ?? 0; // never reset to zero (dictate pattern)
-				} else if (msg.type === "audio") {
+				} else if (msg.type === "audio" && msg.buffer) {
+					if (serverModeRef.current) {
+						const bytes = toPcmBytes(msg.buffer);
+						const room = MAX_SERVER_PCM_BYTES - recordedBytesRef.current;
+						if (room > 0) {
+							const slice = bytes.byteLength <= room ? new Uint8Array(bytes) : new Uint8Array(bytes.subarray(0, room));
+							recordedChunksRef.current.push(slice);
+							recordedBytesRef.current += slice.byteLength;
+						}
+						if (recordedBytesRef.current >= MAX_SERVER_PCM_BYTES) stopRef.current();
+						return;
+					}
 					const ws = wsRef.current;
-					if (ws && ws.readyState === WebSocket.OPEN) ws.send(msg.buffer!);
+					if (ws && ws.readyState === WebSocket.OPEN) ws.send(msg.buffer);
 					// Mitigation A: not OPEN yet (handshake or reconnect gap) —
 					// queue, capped; the open handler flushes in order.
 					else {
-						pendingRef.current.push(msg.buffer!);
+						pendingRef.current.push(msg.buffer);
 						if (pendingRef.current.length > 256) pendingRef.current.shift();
 					}
 				}
@@ -640,6 +726,28 @@ export function useDictation({ append, destination = "primary", disabled = false
 		} catch (e) {
 			if (gen !== genRef.current) return;
 			const errMsg = e instanceof Error ? e.message : "token unavailable";
+			// When Deepgram is not configured, prefer the server-side transcription
+			// route (local Google AI / Gemini subscription bridge or Whisper) so
+			// dictation works reliably in any language without extra API keys.
+			if (errMsg === DICTATION_KEYLESS && (await isServerTranscribeAvailable())) {
+				if (gen !== genRef.current) return;
+				serverModeRef.current = true;
+				serverLangRef.current = language;
+				for (const frame of pendingRef.current) {
+					const bytes = toPcmBytes(frame);
+					const room = MAX_SERVER_PCM_BYTES - recordedBytesRef.current;
+					if (room <= 0) break;
+					const slice = bytes.byteLength <= room ? new Uint8Array(bytes) : new Uint8Array(bytes.subarray(0, room));
+					recordedChunksRef.current.push(slice);
+					recordedBytesRef.current += slice.byteLength;
+				}
+				pendingRef.current = [];
+				setPhase("recording");
+				serverMaxTimerRef.current = setTimeout(() => {
+					if (gen === genRef.current) stopRef.current();
+				}, 120_000);
+				return;
+			}
 			// Keyless Web Speech API fallback when the browser supports it (v0.8):
 			// keeps dictation zero-config on Chrome/Edge/Safari without Deepgram,
 			// while preserving the exact DICTATION_KEYLESS error when unsupported.
@@ -719,6 +827,51 @@ export function useDictation({ append, destination = "primary", disabled = false
 		workletRef.current?.disconnect();
 		workletRef.current = null;
 
+		if (serverModeRef.current) {
+			if (serverMaxTimerRef.current) {
+				clearTimeout(serverMaxTimerRef.current);
+				serverMaxTimerRef.current = null;
+			}
+			const chunks = recordedChunksRef.current;
+			const totalBytes = recordedBytesRef.current;
+			recordedChunksRef.current = [];
+			recordedBytesRef.current = 0;
+			if (totalBytes < 3_200) {
+				cleanup(false);
+				return;
+			}
+			const wav = encodePcm16Wav(chunks, 16_000);
+			const language = serverLangRef.current;
+			const controller = new AbortController();
+			transcribeAbortRef.current = controller;
+			const deadline = setTimeout(() => controller.abort(), 70_000);
+			void (async () => {
+				try {
+					const headers: Record<string, string> = { "Content-Type": "audio/wav" };
+					if (language && language !== "multi") headers["x-lh-dictation-language"] = language;
+					const res = await fetch("/api/stt/transcribe", {
+						method: "POST",
+						headers,
+						body: wav,
+						signal: controller.signal,
+					});
+					const data = (await res.json().catch(() => ({}))) as { text?: unknown; error?: string };
+					if (gen !== genRef.current) return;
+					if (!res.ok) throw new Error(data.error || `Dictation failed (${res.status})`);
+					const text = typeof data.text === "string" ? data.text.trim() : "";
+					if (text) bufferRef.current.push(text);
+					cleanup(false);
+				} catch (err) {
+					if (gen !== genRef.current) return;
+					setError(err instanceof Error && err.name !== "AbortError" ? err.message : "Dictation timed out. Try again.");
+					cleanup(false);
+				} finally {
+					clearTimeout(deadline);
+				}
+			})();
+			return;
+		}
+
 		const sr = speechRecRef.current;
 		if (sr) {
 			try {
@@ -750,6 +903,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			cleanup();
 		}
 	}, [cleanup, setPhase]);
+	stopRef.current = stop;
 
 	const cancel = useCallback(() => {
 		if (phaseRef.current === "idle") return;
