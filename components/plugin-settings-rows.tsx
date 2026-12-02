@@ -44,8 +44,8 @@ function SchemaRow({ row, onError }: { row: PluginSettingsRow; onError?: (error:
 			{row.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
 		</ThinSelect>; break;
 		case "slider": control = <SettingsSlider label={row.label} showLabel={false} value={row.value} min={row.min} max={row.max} step={row.step} disabled={disabled} onChange={(value) => { void change(value); }} />; break;
-		case "number": control = <CommitInput ariaLabel={row.label} type="number" value={String(row.value)} min={row.min} max={row.max} step={row.step} disabled={disabled} onCommit={(value) => change(value.trim() ? Number(value) : NaN)} />; break;
-		case "text": control = <CommitInput ariaLabel={row.label} value={row.value} disabled={disabled} onCommit={(value) => change(value)} />; break;
+		case "number": control = <CommitInput ariaLabel={row.label} type="number" value={String(row.value)} min={row.min} max={row.max} step={row.step} placeholder={"placeholder" in row ? (row as { placeholder?: string }).placeholder : undefined} disabled={disabled} onCommit={(value) => change(value.trim() ? Number(value) : NaN)} />; break;
+		case "text": control = <CommitInput ariaLabel={row.label} type={"inputType" in row && (row as { inputType?: string }).inputType === "date" ? "date" : "text"} value={row.value} placeholder={"placeholder" in row ? (row as { placeholder?: string }).placeholder : undefined} disabled={disabled} onCommit={(value) => change(value)} />; break;
 	}
 	return <div data-plugin-setting={row.key}>
 		<SettingsRow label={row.label} hint={row.description} dimmed={disabled}>{control}</SettingsRow>

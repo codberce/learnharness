@@ -6,6 +6,7 @@ const scheduler = require('./scheduler.cjs');
 const { optimizeParameters } = require('./optimizer.cjs');
 const { statistics, statisticsSummary } = require('./statistics.cjs');
 const fileGeneration = require('./file-generation.cjs');
+const { isClozeText, clozeIndices, renderClozeFront, renderClozeBack, extractClozeAnswers, parseDelimitedCards } = require('./cloze.cjs');
 
 function tokenizeRecall(text) {
   return String(text || '')
@@ -57,15 +58,29 @@ const fingerprint = (input) => createHash('sha256').update(JSON.stringify(input)
 const activeBatch = (s) => s.batches.findLast(b => ['running', 'cancelling'].includes(b.status));
 const memberships = (s, id) => s.decks.filter(d => d.propositionIds.includes(id)).map(d => d.id);
 const isLocal = p => p.origin === 'file' || p.origin === 'manual';
-const reviewConfiguration = s => fingerprint({ retention: s.retention, learningSteps: s.learningSteps, relearningSteps: s.relearningSteps, dayStart: s.dayStart, weights: s.weights ?? null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+const reviewConfiguration = s => fingerprint({ retention: s.retention, learningSteps: s.learningSteps, relearningSteps: s.relearningSteps, dayStart: s.dayStart, maximumInterval: s.maximumInterval ?? null, examDate: s.examDate ?? null, weights: s.weights ?? null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 const fail = (message) => { throw new Error(message); };
 function requiredText(value, label) { if (typeof value !== 'string' || !value.trim()) fail(`${label} must not be blank.`); return value; }
+function validExamDate(raw) {
+  if (raw === null || raw === '') return null;
+  if (typeof raw !== 'string') fail('Exam date must be YYYY-MM-DD.');
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!m) fail('Exam date must use YYYY-MM-DD format.');
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const dt = new Date(y, mo - 1, d, 8, 0, 0, 0);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) fail('Exam date is not a valid calendar date.');
+  return trimmed;
+}
 function validateSettings(patch, old) {
-  const allowed = new Set(['retention', 'learningSteps', 'relearningSteps', 'dayStart', 'chunkBudget', 'modelOverride', 'thinkingOverride', 'fuzz', 'leechThreshold', 'weights']);
+  const allowed = new Set(['retention', 'learningSteps', 'relearningSteps', 'dayStart', 'chunkBudget', 'modelOverride', 'thinkingOverride', 'fuzz', 'leechThreshold', 'weights', 'maximumInterval', 'examDate']);
   for (const key of Object.keys(patch)) if (!allowed.has(key)) fail(`Unsupported setting: ${key}`);
   const s = { ...old, ...patch };
   if (s.thinkingOverride === null) delete s.thinkingOverride;
   if (s.weights === null) { delete s.weights; delete s.optimizedAt; }
+  if (s.maximumInterval === null || s.maximumInterval === '') delete s.maximumInterval;
+  if (s.examDate === null || s.examDate === '') delete s.examDate;
   if (!Number.isFinite(s.retention) || s.retention < .7 || s.retention > .99) fail('Desired retention must be between 70% and 99%.');
   for (const key of ['learningSteps', 'relearningSteps']) {
     if (!Array.isArray(s[key]) || !s[key].length || s[key].some((v, i, a) => !Number.isSafeInteger(v) || v < 1 || v >= 1440 || (i > 0 && v <= a[i - 1]))) fail('Use nonempty, increasing whole-minute steps shorter than one day.');
@@ -76,8 +91,41 @@ function validateSettings(patch, old) {
   if (s.thinkingOverride !== undefined && !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(s.thinkingOverride)) fail('Invalid thinking level.');
   if (s.fuzz !== undefined && typeof s.fuzz !== 'boolean') fail('Fuzz must be a boolean.');
   if (s.leechThreshold !== undefined && (!Number.isSafeInteger(s.leechThreshold) || s.leechThreshold < 2 || s.leechThreshold > 50)) fail('Leech threshold must be an integer from 2 to 50.');
+  if (s.maximumInterval !== undefined && (!Number.isSafeInteger(s.maximumInterval) || s.maximumInterval < 1 || s.maximumInterval > 36500)) fail('Maximum interval must be an integer from 1 to 36500 days.');
+  if (s.examDate !== undefined) s.examDate = validExamDate(s.examDate) ?? undefined;
+  if (s.examDate === undefined) delete s.examDate;
   if (s.weights !== undefined && (!Array.isArray(s.weights) || s.weights.length !== 21 || s.weights.some((v) => typeof v !== 'number' || !Number.isFinite(v) || v < 0) || s.weights[20] <= 0.01 || s.weights[20] > 0.95)) fail('FSRS-6 weights must be an array of 21 valid numbers.');
   return s;
+}
+function settingsForProposition(s, propositionId) {
+  const base = { ...s.settings };
+  const memberDecks = s.decks.filter(d => d.propositionIds.includes(propositionId));
+  let deckRetention = null;
+  for (const d of memberDecks) {
+    if (typeof d.retention === 'number' && Number.isFinite(d.retention) && d.retention >= 0.7 && d.retention <= 0.99) {
+      deckRetention = deckRetention === null ? d.retention : Math.max(deckRetention, d.retention);
+    }
+    if (Number.isSafeInteger(d.maximumInterval) && d.maximumInterval >= 1) {
+      base.maximumInterval = base.maximumInterval ? Math.min(base.maximumInterval, d.maximumInterval) : d.maximumInterval;
+    }
+    if (typeof d.examDate === 'string' && d.examDate.trim()) {
+      if (!base.examDate || d.examDate < base.examDate) base.examDate = d.examDate;
+    }
+  }
+  if (deckRetention !== null) base.retention = deckRetention;
+  return base;
+}
+function formatReviewFront(cue) {
+  return isClozeText(cue.question) ? renderClozeFront(cue.question, cue.clozeIndex ?? null) : cue.question;
+}
+function formatReviewBack(cue) {
+  if (!isClozeText(cue.question)) return cue.answer;
+  const idx = cue.clozeIndex ?? null;
+  const filled = renderClozeBack(cue.question, idx);
+  const targets = extractClozeAnswers(cue.question, idx).join(' · ');
+  const extra = typeof cue.answer === 'string' ? cue.answer.trim() : '';
+  if (!extra || extra === targets || extra === filled) return filled;
+  return `${filled}\n\n---\n${extra}`;
 }
 function validateResult(result, context) {
   const input = context.input;
@@ -293,7 +341,9 @@ function activate(ctx) {
   register('create-deck', ({ name }) => { change(s => s.decks.push({ id: randomUUID(), name: requiredText(name, 'Deck name').trim(), newLimit: 20, propositionIds: [] })); return view(); });
   function createManualCard(input, newTarget) {
     const requestId = requiredText(input.requestId, 'Request ID');
-    const question = requiredText(input.question, 'Question'), answer = requiredText(input.answer, 'Answer');
+    const question = requiredText(input.question, 'Question');
+    const rawAnswer = typeof input.answer === 'string' ? input.answer.trim() : '';
+    const answer = rawAnswer || (isClozeText(question) ? (extractClozeAnswers(question).join(' · ') || renderClozeBack(question)) : fail('Answer must not be blank.'));
     const destination = newTarget
       ? { deckId: requiredText(input.deckId, 'Deck ID'), name: requiredText(input.name, 'Name').trim() }
       : { propositionId: requiredText(input.propositionId, 'Target ID') };
@@ -304,6 +354,36 @@ function activate(ctx) {
       return { state: view(), propositionId: prior.propositionId, cueId: prior.cueId };
     }
     const created = change(s => {
+      const indices = isClozeText(question) ? clozeIndices(question) : [];
+      if (newTarget && indices.length > 1) {
+        // Manual multi-index Cloze (e.g. {{c1::...}} + {{c2::...}}) creates independent
+        // propositions with separate FSRS-6 schedules, matching CSV/TSV import behavior.
+        const d = deck(s, destination.deckId);
+        const createdProps = [];
+        for (const idx of indices) {
+          const cueAns = rawAnswer || extractClozeAnswers(question, idx).join(' · ') || renderClozeBack(question, idx);
+          const cue = { id: randomUUID(), question, answer: cueAns, clozeIndex: idx, latestRating: null };
+          const p = {
+            id: `manual:${randomUUID()}`,
+            origin: 'manual',
+            name: `${destination.name} [c${idx}]`,
+            statement: '',
+            cues: [cue],
+            schedule: scheduler.createSchedule(),
+            firstReviewedAt: null,
+            learningCueId: null,
+            version: 1,
+          };
+          s.propositions[p.id] = p;
+          d.propositionIds.push(p.id);
+          createdProps.push({ p, cue });
+        }
+        const first = createdProps[0];
+        s.creationReceipts ??= [];
+        s.creationReceipts.push({ requestId, hash, propositionId: first.p.id, cueId: first.cue.id });
+        return { propositionId: first.p.id, cueId: first.cue.id, propositionIds: createdProps.map(x => x.p.id) };
+      }
+
       let p;
       if (newTarget) {
         const d = deck(s, destination.deckId);
@@ -313,8 +393,21 @@ function activate(ctx) {
         p = prop(s, destination.propositionId);
         if (!isLocal(p) && !graphNow().propositions.some(node => node.id === p.id)) fail('The target is no longer in the graph.');
       }
-      const cue = { id: randomUUID(), question, answer, latestRating: null };
-      p.cues.push(cue); p.version++;
+      const createdCues = [];
+      if (indices.length > 1) {
+        for (const idx of indices) {
+          const cueAns = rawAnswer || extractClozeAnswers(question, idx).join(' · ') || renderClozeBack(question, idx);
+          const cue = { id: randomUUID(), question, answer: cueAns, clozeIndex: idx, latestRating: null };
+          p.cues.push(cue);
+          createdCues.push(cue);
+        }
+      } else {
+        const cue = { id: randomUUID(), question, answer, ...(indices.length === 1 ? { clozeIndex: indices[0] } : {}), latestRating: null };
+        p.cues.push(cue);
+        createdCues.push(cue);
+      }
+      const cue = createdCues[0];
+      p.version++;
       s.creationReceipts ??= [];
       s.creationReceipts.push({ requestId, hash, propositionId: p.id, cueId: cue.id });
       return { propositionId: p.id, cueId: cue.id };
@@ -325,11 +418,12 @@ function activate(ctx) {
   register('create-cue', input => createManualCard(input, false));
   // Closed-loop host bridges: own all mutations inside the plugin's single
   // in-memory store so external writers never race or clobber flashcards.json.
+  // Supports full bidirectional FSRS-6 ratings: 1=Again (miss/surrender), 2=Hard (heavy hints), 3=Good, 4=Easy.
   register('credit-practice', ({ propositionIds, rating }) => {
     if (!Array.isArray(propositionIds) || propositionIds.length === 0) return { credited: 0 };
     const cleanIds = [...new Set(propositionIds.filter(id => typeof id === 'string' && id.trim()))];
     if (!cleanIds.length) return { credited: 0 };
-    const grade = rating === 4 ? 4 : 3;
+    const grade = [1, 2, 3, 4].includes(rating) ? rating : 3;
     const now = Date.now();
     const credited = change(s => {
       let count = 0;
@@ -337,26 +431,20 @@ function activate(ctx) {
         const p = s.propositions[id];
         if (!p || p.suspended || !p.schedule) continue;
         const before = structuredClone(p.schedule);
-        const prevStability = typeof p.schedule.stability === 'number' && p.schedule.stability > 0 ? p.schedule.stability : 2.3;
-        const multiplier = grade === 4 ? 2.2 : 1.7;
-        const nextStability = Number(Math.min(3650, prevStability * multiplier).toFixed(4));
-        const nextDays = Math.max(1, Math.round(nextStability));
-        p.schedule = {
-          ...p.schedule,
-          stability: nextStability,
-          reps: (p.schedule.reps ?? 0) + 1,
-          state: 2,
-          last_review: now,
-          due: now + nextDays * 86_400_000,
-          scheduled_days: nextDays,
-        };
+        const effSettings = settingsForProposition(s, id);
+        p.schedule = scheduler.rate(before, grade, now, effSettings);
         p.firstReviewedAt ??= now;
-        p.learningCueId = null;
+        const firstCue = p.cues?.find(c => !c.deleted);
+        p.learningCueId = [1, 3].includes(p.schedule.state) && firstCue ? firstCue.id : null;
+        if (firstCue) {
+          firstCue.latestRating = grade;
+          firstCue.lastReviewedAt = now;
+        }
         p.version = (p.version ?? 0) + 1;
         s.reviews.push({
           id: randomUUID(),
           propositionId: id,
-          cueId: p.cues?.find(c => !c.deleted)?.id ?? 'practice-credit',
+          cueId: firstCue?.id ?? 'practice-credit',
           rating: grade,
           at: now,
           source: 'practice-credit',
@@ -371,10 +459,61 @@ function activate(ctx) {
     });
     return { credited };
   });
-  register('mint-cue', ({ propositionId, question, answer, deckName }) => {
+  register('import-delimited', ({ deckId, deckName, text, format }) => {
+    const parsed = parseDelimitedCards(requiredText(text, 'Import text'), format || 'auto');
+    if (parsed.length === 0) fail('No valid cards found. Use two columns (question, answer) or cloze syntax {{c1::...}}.');
+    const summary = change(s => {
+      let destination;
+      if (typeof deckId === 'string' && deckId.trim()) {
+        destination = deck(s, deckId.trim());
+      } else {
+        const label = (typeof deckName === 'string' && deckName.trim()) ? deckName.trim() : 'Imported Deck';
+        destination = s.decks.find(d => d.name.toLowerCase() === label.toLowerCase());
+        if (!destination) {
+          destination = { id: randomUUID(), name: label, newLimit: 20, propositionIds: [] };
+          s.decks.push(destination);
+        }
+      }
+      const existingKeys = new Set();
+      for (const pid of destination.propositionIds) {
+        const p = s.propositions[pid];
+        if (!p) continue;
+        for (const c of p.cues ?? []) {
+          if (!c.deleted) existingKeys.add(`${c.question.trim()}\u0000${c.answer.trim()}\u0000${c.clozeIndex ?? ''}`);
+        }
+      }
+      let added = 0, skipped = 0;
+      for (const item of parsed) {
+        const key = `${item.question.trim()}\u0000${item.answer.trim()}\u0000${item.clozeIndex ?? ''}`;
+        if (existingKeys.has(key)) { skipped++; continue; }
+        existingKeys.add(key);
+        const pid = `manual:${randomUUID()}`;
+        const cue = { id: randomUUID(), question: item.question, answer: item.answer, ...(item.clozeIndex !== undefined ? { clozeIndex: item.clozeIndex } : {}), latestRating: null };
+        s.propositions[pid] = {
+          id: pid,
+          origin: 'manual',
+          name: item.name,
+          statement: '',
+          cues: [cue],
+          schedule: scheduler.createSchedule(),
+          firstReviewedAt: null,
+          learningCueId: null,
+          version: 0,
+        };
+        destination.propositionIds.push(pid);
+        added++;
+      }
+      return { deckId: destination.id, deckName: destination.name, added, skipped, total: parsed.length };
+    });
+    return { ok: true, ...summary, state: view() };
+  });
+  register('mint-cue', ({ propositionId, question, answer, deckId, deckName }) => {
     const pid = requiredText(propositionId, 'Proposition ID').trim();
     const q = requiredText(question, 'Question').trim();
-    const a = requiredText(answer, 'Answer').trim();
+    const rawA = typeof answer === 'string' ? answer.trim() : '';
+    const indices = isClozeText(q) ? clozeIndices(q) : [];
+    if (!indices.length) requiredText(answer, 'Answer');
+    const a = rawA || (indices.length > 0 ? (extractClozeAnswers(q, indices[0]).join(' · ') || renderClozeBack(q, indices[0])) : '');
     const graph = graphNow();
     const node = graph.propositions.find(n => n.id === pid);
     if (!node) fail(`Unknown proposition: ${pid}`);
@@ -385,7 +524,10 @@ function activate(ctx) {
         ? 'Practice Cues'
         : (graph.sessions?.[birthSourceId] ?? (graph.fileSources?.[birthSourceId] ? path.basename(graph.fileSources[birthSourceId]) : 'Practice Cues'));
     const created = change(s => {
-      let destination = s.decks.find(d => d.sourceId === birthSourceId);
+      let destination = (typeof deckId === 'string' && deckId.trim())
+        ? s.decks.find(d => d.id === deckId.trim())
+        : undefined;
+      if (!destination) destination = s.decks.find(d => d.sourceId === birthSourceId);
       if (!destination) {
         destination = { id: randomUUID(), name: label, sourceId: birthSourceId, newLimit: 20, propositionIds: [] };
         s.decks.push(destination);
@@ -407,10 +549,16 @@ function activate(ctx) {
         };
         s.propositions[node.id] = p;
       }
-      const cue = { id: randomUUID(), question: q, answer: a, latestRating: null };
-      p.cues.push(cue);
+      const firstCue = indices.length > 0
+        ? { id: randomUUID(), question: q, answer: a, clozeIndex: indices[0], latestRating: null }
+        : { id: randomUUID(), question: q, answer: a, latestRating: null };
+      p.cues.push(firstCue);
+      for (const idx of indices.slice(1)) {
+        const cueAns = rawA || extractClozeAnswers(q, idx).join(' · ') || renderClozeBack(q, idx);
+        p.cues.push({ id: randomUUID(), question: q, answer: cueAns, clozeIndex: idx, latestRating: null });
+      }
       p.version++;
-      return { cueId: cue.id, deckId: destination.id };
+      return { cueId: firstCue.id, deckId: destination.id };
     });
     return { ok: true, ...created };
   });
@@ -419,6 +567,25 @@ function activate(ctx) {
       const d = deck(s, patch.id);
       if (Object.hasOwn(patch, 'name')) d.name = requiredText(patch.name, 'Deck name').trim();
       if (Object.hasOwn(patch, 'newLimit')) { if (!Number.isSafeInteger(patch.newLimit) || patch.newLimit < 0) fail('Daily limit must be a nonnegative safe whole number.'); d.newLimit = patch.newLimit; }
+      if (Object.hasOwn(patch, 'retention')) {
+        if (patch.retention === null || patch.retention === '') delete d.retention;
+        else {
+          if (!Number.isFinite(patch.retention) || patch.retention < 0.7 || patch.retention > 0.99) fail('Deck retention must be between 70% and 99%.');
+          d.retention = patch.retention;
+        }
+      }
+      if (Object.hasOwn(patch, 'maximumInterval')) {
+        if (patch.maximumInterval === null || patch.maximumInterval === '') delete d.maximumInterval;
+        else {
+          if (!Number.isSafeInteger(patch.maximumInterval) || patch.maximumInterval < 1 || patch.maximumInterval > 36500) fail('Deck max interval must be an integer from 1 to 36500 days.');
+          d.maximumInterval = patch.maximumInterval;
+        }
+      }
+      if (Object.hasOwn(patch, 'examDate')) {
+        const cleaned = validExamDate(patch.examDate);
+        if (cleaned) d.examDate = cleaned;
+        else delete d.examDate;
+      }
       for (const source of Object.values(s.fileSources ?? {})) if (source.deckId === d.id) { source.deckName = d.name; source.newLimit = d.newLimit; }
     }); return view();
   });
@@ -485,8 +652,28 @@ function activate(ctx) {
     }); return view();
   });
   register('save-cue', ({ propositionId, cueId, question, answer, version }) => {
-    requiredText(question, 'Question'); requiredText(answer, 'Answer');
-    change(s => { const p = prop(s, propositionId); if (p.version !== version) fail('This card changed elsewhere. Reload before saving.'); const c = p.cues.find(c => c.id === cueId && !c.deleted) ?? fail('Card not found.'); c.question = question; c.answer = answer; p.version++; }); return view();
+    requiredText(question, 'Question');
+    const cloze = isClozeText(question);
+    const rawAnswer = typeof answer === 'string' ? answer.trim() : '';
+    if (!cloze) requiredText(answer, 'Answer');
+    change(s => {
+      const p = prop(s, propositionId);
+      if (p.version !== version) fail('This card changed elsewhere. Reload before saving.');
+      const c = p.cues.find(c => c.id === cueId && !c.deleted) ?? fail('Card not found.');
+      c.question = question;
+      if (cloze) {
+        const indices = clozeIndices(question);
+        const nextIndex = (typeof c.clozeIndex === 'number' && indices.includes(c.clozeIndex)) ? c.clozeIndex : indices[0];
+        if (nextIndex !== undefined) c.clozeIndex = nextIndex;
+        else delete c.clozeIndex;
+        c.answer = rawAnswer || extractClozeAnswers(question, c.clozeIndex).join(' · ') || renderClozeBack(question, c.clozeIndex);
+      } else {
+        delete c.clozeIndex;
+        c.answer = answer;
+      }
+      p.version++;
+    });
+    return view();
   });
   register('delete-cue', ({ propositionId, cueId, version }) => {
     const p = prop(store.get(), propositionId);
@@ -728,13 +915,75 @@ function activate(ctx) {
     const id = randomUUID();
     const graphNode = !isLocal(p) ? graphNow().propositions.find(n => n.id === p.id) : null;
     const birthSessionId = graphNode?.provenance?.[0]?.chatId ?? p.snapshot?.provenance?.[0]?.chatId ?? null;
+    // Prune stale prefetch tickets and cap map size to prevent unbounded growth in long sessions.
+    for (const [k, v] of tickets) {
+      if (v.prefetch) tickets.delete(k);
+    }
+    while (tickets.size > 200) {
+      const oldestKey = tickets.keys().next().value;
+      if (!oldestKey) break;
+      tickets.delete(oldestKey);
+    }
     tickets.set(id, { id, propositionId: p.id, cueId: chosen.id, version: p.version, settingsHash: reviewConfiguration(s.settings), day: today, scope: structuredClone(scope), admittingDeckId, revealed: false });
+    // Piggyback a small offline prefetch batch (up to 12 upcoming due + new cards) so review
+    // continues seamlessly without extra RPC round-trips if connectivity drops mid-session,
+    // including newly imported Anki/CSV decks with only state===0 new cards.
+    const prefetchCandidates = [];
+    const prefSeen = new Set([p.id]);
+    for (const nextP of ready) {
+      if (prefetchCandidates.length >= 12) break;
+      if (prefSeen.has(nextP.id)) continue;
+      prefSeen.add(nextP.id);
+      prefetchCandidates.push({ prop: nextP, admittingDeckId: null });
+    }
+    if (prefetchCandidates.length < 12) {
+      const prefUsed = { ...used };
+      if (p.schedule.state === 0) {
+        for (const did of memberships(s, p.id)) prefUsed[did] = (prefUsed[did] ?? 0) + 1;
+      }
+      for (const d of selection.decks) {
+        for (const cand of candidates) {
+          if (prefetchCandidates.length >= 12) break;
+          if ((prefUsed[d.id] ?? 0) >= d.newLimit) break;
+          if (cand.schedule.state !== 0 || prefSeen.has(cand.id) || !d.propositionIds.includes(cand.id)) continue;
+          prefSeen.add(cand.id);
+          prefetchCandidates.push({ prop: cand, admittingDeckId: d.id });
+          for (const did of memberships(s, cand.id)) prefUsed[did] = (prefUsed[did] ?? 0) + 1;
+        }
+        if (prefetchCandidates.length >= 12) break;
+      }
+    }
+    const prefetch = [];
+    for (const entry of prefetchCandidates) {
+      const nextP = entry.prop;
+      const nextActive = reviewCues(nextP, scope);
+      const nextCue = ([1, 3].includes(nextP.schedule.state) && nextActive.find(c => c.id === nextP.learningCueId)) || nextActive[0];
+      if (!nextCue) continue;
+      const effSettings = settingsForProposition(s, nextP.id);
+      const previews = scheduler.preview(nextP.schedule, now, effSettings);
+      const tid = randomUUID();
+      tickets.set(tid, { id: tid, propositionId: nextP.id, cueId: nextCue.id, version: nextP.version, settingsHash: reviewConfiguration(s.settings), day: today, scope: structuredClone(scope), admittingDeckId: entry.admittingDeckId, revealed: true, prefetch: true });
+      prefetch.push({
+        id: tid,
+        propositionId: nextP.id,
+        cueId: nextCue.id,
+        deckIds: memberships(s, nextP.id),
+        question: formatReviewFront(nextCue),
+        answer: formatReviewBack(nextCue),
+        isCloze: isClozeText(nextCue.question),
+        propositionName: nextP.name,
+        lapses: nextP.schedule?.lapses ?? 0,
+        isLeech: (nextP.schedule?.lapses ?? 0) >= leechThreshold,
+        intervals: Object.fromEntries([1, 2, 3, 4].map(r => [r, previews[r].state === 2 ? previews[r].scheduled_days * 86400000 : previews[r].due - now])),
+      });
+    }
     return {
       ticket: {
         id,
         propositionId: p.id,
         cueId: chosen.id,
-        question: chosen.question,
+        question: formatReviewFront(chosen),
+        isCloze: isClozeText(chosen.question),
         propositionName: p.name,
         lapses: p.schedule?.lapses ?? 0,
         isLeech: (p.schedule?.lapses ?? 0) >= leechThreshold,
@@ -742,7 +991,62 @@ function activate(ctx) {
         origin: p.origin ?? 'graph',
       },
       remaining,
+      ...(prefetch.length ? { prefetch } : {}),
     };
+  });
+  register('prefetch-due', scope => {
+    const s = store.get(), live = liveIds(s), now = Date.now();
+    const today = scheduler.studyDay(now, s.settings.dayStart);
+    const leechThreshold = s.settings.leechThreshold ?? 4;
+    const selection = scopeIds(s, scope), used = counts(s, now);
+    const candidates = selection.ids
+      .map(id => s.propositions[id])
+      .filter(p => p && live.has(p.id) && !p.suspended && p.buriedUntilDay !== today && reviewCues(p, scope).length);
+    const dueList = candidates
+      .filter(p => p.schedule.state !== 0 && scheduler.isDue(p.schedule, now, s.settings.dayStart))
+      .sort((a, b) => ((a.schedule.state === 1 || a.schedule.state === 3) ? 0 : 1) - ((b.schedule.state === 1 || b.schedule.state === 3) ? 0 : 1) || a.schedule.due - b.schedule.due);
+    const picked = [...dueList];
+    const simulated = { ...used }, seen = new Set(picked.map(p => p.id));
+    const admittingDeckByPropId = new Map();
+    for (const d of selection.decks) {
+      for (const cand of candidates) {
+        if (picked.length >= 30) break;
+        if (simulated[d.id] >= d.newLimit) break;
+        if (cand.schedule.state !== 0 || seen.has(cand.id) || !d.propositionIds.includes(cand.id)) continue;
+        seen.add(cand.id);
+        admittingDeckByPropId.set(cand.id, d.id);
+        picked.push(cand);
+        for (const did of memberships(s, cand.id)) simulated[did]++;
+      }
+    }
+    for (const [k, v] of tickets) {
+      if (v.prefetch) tickets.delete(k);
+    }
+    const items = [];
+    for (const p of picked.slice(0, 30)) {
+      const active = reviewCues(p, scope);
+      const chosen = ([1, 3].includes(p.schedule.state) && active.find(c => c.id === p.learningCueId)) || scheduler.chooseCue(active, Math.random, now);
+      if (!chosen) continue;
+      const effSettings = settingsForProposition(s, p.id);
+      const previews = scheduler.preview(p.schedule, now, effSettings);
+      const tid = randomUUID();
+      const admittingDeckId = p.schedule.state === 0 ? (admittingDeckByPropId.get(p.id) ?? memberships(s, p.id)[0] ?? null) : null;
+      tickets.set(tid, { id: tid, propositionId: p.id, cueId: chosen.id, version: p.version, settingsHash: reviewConfiguration(s.settings), day: today, scope: structuredClone(scope), admittingDeckId, revealed: true, prefetch: true });
+      items.push({
+        id: tid,
+        propositionId: p.id,
+        cueId: chosen.id,
+        deckIds: memberships(s, p.id),
+        question: formatReviewFront(chosen),
+        answer: formatReviewBack(chosen),
+        isCloze: isClozeText(chosen.question),
+        propositionName: p.name,
+        lapses: p.schedule?.lapses ?? 0,
+        isLeech: (p.schedule?.lapses ?? 0) >= leechThreshold,
+        intervals: Object.fromEntries([1, 2, 3, 4].map(r => [r, previews[r].state === 2 ? previews[r].scheduled_days * 86400000 : previews[r].due - now])),
+      });
+    }
+    return { items };
   });
   register('optimize-parameters', ({ minReviews } = {}) => {
     const s = store.get();
@@ -770,6 +1074,7 @@ function activate(ctx) {
     const answerText = requiredText(typedAnswer, 'Typed answer');
     const now = Date.now();
     const { c, s } = validTicket(ticketId, false, now);
+    const canonicalTarget = isClozeText(c.question) ? extractClozeAnswers(c.question, c.clozeIndex ?? null).join('; ') : c.answer;
     if (typeof ctx.inference?.complete === 'function') {
       try {
         const resolved = await resolveModel(s.settings);
@@ -779,8 +1084,8 @@ function activate(ctx) {
           'Respond with JSON only: {"verdict":"correct"|"partial"|"incorrect","suggestedRating":1|2|3|4,"feedback":"one concise sentence"}',
           'Mapping: 1=Again (incorrect), 2=Hard (partial or major omission), 3=Good (correct), 4=Easy (complete and crisp).',
           '',
-          `Question: ${c.question}`,
-          `Canonical answer: ${c.answer}`,
+          `Question: ${formatReviewFront(c)}`,
+          `Canonical answer: ${canonicalTarget}`,
           `Learner typed recall: ${answerText}`,
         ].join('\n');
         const msg = await ctx.inference.complete({
@@ -811,13 +1116,14 @@ function activate(ctx) {
         // Fall back to deterministic semantic token matcher when inference is unconfigured/offline.
       }
     }
-    return heuristicGradeTypedRecall(answerText, c.answer);
+    return heuristicGradeTypedRecall(answerText, canonicalTarget);
   });
   register('reveal-review', ({ ticketId }) => {
     const now = Date.now();
     const { t, p, c, s } = validTicket(ticketId, false, now); t.revealed = true;
-    const previews = scheduler.preview(p.schedule, now, s.settings);
-    return { answer: c.answer, intervals: Object.fromEntries([1, 2, 3, 4].map(r => [r, previews[r].state === 2 ? previews[r].scheduled_days * 86400000 : previews[r].due - now])) };
+    const effSettings = settingsForProposition(s, p.id);
+    const previews = scheduler.preview(p.schedule, now, effSettings);
+    return { answer: formatReviewBack(c), intervals: Object.fromEntries([1, 2, 3, 4].map(r => [r, previews[r].state === 2 ? previews[r].scheduled_days * 86400000 : previews[r].due - now])) };
   });
   register('rate-review', ({ ticketId, rating, requestId }) => {
     requiredText(requestId, 'Request ID');
@@ -829,20 +1135,60 @@ function activate(ctx) {
     change(s => {
       const p = prop(s, t.propositionId), c = p.cues.find(c => c.id === t.cueId);
       const before = p.schedule, introduced = p.firstReviewedAt == null;
-      p.schedule = scheduler.rate(before, rating, now, s.settings);
+      const effSettings = settingsForProposition(s, p.id);
+      p.schedule = scheduler.rate(before, rating, now, effSettings);
       p.learningCueId = [1, 3].includes(p.schedule.state) ? c.id : null;
       p.firstReviewedAt ??= now; c.latestRating = rating; c.lastReviewedAt = now; p.version++;
       // Compact scheduling settings snapshot avoids bloating flashcards.json
       // with full settings/model objects on every review entry.
       const compactSettings = {
-        retention: s.settings.retention,
-        learningSteps: s.settings.learningSteps,
-        relearningSteps: s.settings.relearningSteps,
-        dayStart: s.settings.dayStart,
+        retention: effSettings.retention,
+        learningSteps: effSettings.learningSteps,
+        relearningSteps: effSettings.relearningSteps,
+        dayStart: effSettings.dayStart,
       };
       s.reviews.push({ id: reviewId, requestId, ticketId, propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: compactSettings });
     });
     tickets.delete(ticketId); return { ok: true, reviewId };
+  });
+  // Durable offline reconciliation: applies queued offline ratings even after
+  // server restart, plugin reload, or study-day rollover when ephemeral tickets
+  // have expired, preserving full requestId idempotency and original timestamps.
+  register('sync-offline-review', ({ propositionId, cueId, rating, requestId, at, ticketId }) => {
+    requiredText(requestId, 'Request ID');
+    requiredText(propositionId, 'Proposition ID');
+    requiredText(cueId, 'Cue ID');
+    if (![1, 2, 3, 4].includes(rating)) fail('Invalid rating.');
+    const previous = store.get().reviews.find(r => r.requestId === requestId);
+    if (previous) {
+      if (previous.propositionId !== propositionId || previous.rating !== rating) fail('This request ID was already used for different work.');
+      return { ok: true, reviewId: previous.id, alreadyApplied: true };
+    }
+    const now = Date.now();
+    const reviewAt = typeof at === 'number' && Number.isFinite(at) && at > 0 && at <= now + 60000 ? Math.floor(at) : now;
+    const snap = store.get();
+    const existing = snap.propositions[propositionId];
+    if (!existing) return { ok: false, dropped: true, reason: 'missing-proposition' };
+    if (!existing.cues.some(c => c.id === cueId && !c.deleted)) return { ok: false, dropped: true, reason: 'missing-cue' };
+    const reviewId = randomUUID();
+    change(s => {
+      const p = prop(s, propositionId);
+      const c = p.cues.find(x => x.id === cueId && !x.deleted) ?? fail('Cue not found.');
+      const before = p.schedule, introduced = p.firstReviewedAt == null;
+      const effSettings = settingsForProposition(s, p.id);
+      p.schedule = scheduler.rate(before, rating, reviewAt, effSettings);
+      p.learningCueId = [1, 3].includes(p.schedule.state) ? c.id : null;
+      p.firstReviewedAt ??= reviewAt; c.latestRating = rating; c.lastReviewedAt = reviewAt; p.version++;
+      const compactSettings = {
+        retention: effSettings.retention,
+        learningSteps: effSettings.learningSteps,
+        relearningSteps: effSettings.relearningSteps,
+        dayStart: effSettings.dayStart,
+      };
+      s.reviews.push({ id: reviewId, requestId, ticketId: ticketId || 'offline', propositionId: p.id, cueId: c.id, rating, at: reviewAt, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: compactSettings });
+    });
+    if (ticketId) tickets.delete(ticketId);
+    return { ok: true, reviewId };
   });
   const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);

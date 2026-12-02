@@ -6,12 +6,13 @@ import { CameraIcon, ChevronRightIcon, ImagePlusIcon, XIcon } from "lucide-react
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
-import { useEnterSubmits } from "@/components/enter-submits";
+import { useEnterSubmits, useEnterSubmitsThinking } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
-import { normalizeImageFiles, type CapturedImage } from "@/lib/image-capture";
+import { MAX_CAPTURED_IMAGES, normalizeImageFiles, type CapturedImage } from "@/lib/image-capture";
+import { countWords, detectWordCountTarget } from "@/src/core";
 import { cn } from "@/lib/utils";
 
 /**
@@ -68,6 +69,7 @@ export interface PracticeDockProps {
 
 export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
 	const controller = useOptionalInteractionLayers();
+	const enterSubmitsThinking = useEnterSubmitsThinking();
 	const rootRef = useRef<HTMLElement>(null);
 	const [nativeThinking, setNativeThinking] = useState("");
 	const [dockImages, setDockImages] = useState<CapturedImage[]>([]);
@@ -80,7 +82,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 		const normalized = await normalizeImageFiles(files, dockImagesRef.current.length);
 		if (normalized.length > 0) {
 			setDockImages((prev) => {
-				const next = [...prev, ...normalized].slice(0, 6);
+				const next = [...prev, ...normalized].slice(0, MAX_CAPTURED_IMAGES);
 				dockImagesRef.current = next;
 				return next;
 			});
@@ -249,16 +251,16 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 							onEscape();
 							return;
 						}
-						// Enter SENDS — the single lane (owner round 2, 2026-10-05);
-						// Shift+Enter is the newline, ⌘/Ctrl+Enter the chord too.
-						if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+						// Honors general.enterSubmitsThinking (default false so Enter inserts
+						// paragraph newlines in long proofs/essays; ⌘/Ctrl+Enter always submits).
+						if (e.key === "Enter" && (e.metaKey || e.ctrlKey || (enterSubmitsThinking && !e.shiftKey))) {
 							e.preventDefault();
 							submit();
 						}
 					}}
 					placeholder="Work here, think out loud."
 					className={cn(
-						"field-sizing-content lh-input max-h-64 min-h-16 w-full resize-none bg-transparent px-2.5 pb-2 outline-none placeholder:text-muted-foreground",
+						"field-sizing-content lh-input max-h-96 min-h-16 w-full resize-none bg-transparent px-2.5 pb-2 outline-none placeholder:text-muted-foreground",
 					)}
 				/>
 				{/* The submit row (owner round 4, 2026-10-05): IDENTICAL to the
@@ -317,8 +319,29 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 							</>
 						)}
 						<span aria-hidden className={cn("pl-0.5 text-xs text-muted-foreground", !compactionRunning && "hidden sm:inline")}>
-							{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+							{compactionRunning
+								? "compacting session…"
+								: enterSubmitsThinking
+									? "↵ submits · ⇧↵ newline"
+									: "⌘↵ submits · ↵ newline"}
 						</span>
+						{!customInput && (() => {
+							const words = countWords(thinking);
+							const target = detectWordCountTarget(input.statement);
+							if (words < 10 && target === null) return null;
+							const met = target !== null && words >= target;
+							return (
+								<span
+									data-testid="practice-word-count"
+									className={cn(
+										"pl-1.5 text-xs tabular-nums",
+										met ? "text-success" : "text-muted-foreground",
+									)}
+								>
+									{target !== null ? `${words} / ${target} words` : `${words} words`}
+								</span>
+							);
+						})()}
 					</div>
 					<Button
 						type="button"

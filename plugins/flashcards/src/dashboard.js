@@ -26,7 +26,7 @@ function dateLabels(day) {
   };
 }
 
-export function mountDashboard({ container, signal }) {
+export function mountDashboard({ container, signal, onOptimize, onResetWeights }) {
   const root = element('section', 'fc-dashboard'); root.setAttribute('aria-label', 'Spaced repetition');
   const loading = element('p', 'fc-muted', 'Loading statistics…'); loading.setAttribute('role', 'status');
   const stateTitle = element('h3', '', 'Current states');
@@ -35,6 +35,50 @@ export function mountDashboard({ container, signal }) {
   const stateCaption = element('p', 'fc-chart-caption', 'Active propositions with at least one cue.');
   const charts = element('div', 'fc-chart-grid');
   root.append(loading, stateTitle, stateBar, legend, stateCaption, charts);
+  let optimizerRow = null, optimizeBtn = null, resetWeightsBtn = null, optimizerStatus = null;
+  if (typeof onOptimize === 'function') {
+    optimizerRow = element('div', 'fc-actions fc-optimizer-row');
+    optimizeBtn = element('button', 'fc-util-btn', 'Optimize FSRS-6 weights');
+    optimizeBtn.type = 'button';
+    optimizerStatus = element('span', 'fc-muted');
+    optimizerStatus.setAttribute('role', 'status');
+    optimizeBtn.addEventListener('click', async () => {
+      optimizeBtn.disabled = true;
+      optimizerStatus.textContent = 'Optimizing…';
+      try {
+        const res = await onOptimize();
+        if (!disposed && !signal.aborted) {
+          optimizerStatus.textContent = res?.ok
+            ? (res.improved ? 'FSRS-6 weights updated from your review history.' : 'Default weights already fit your history best.')
+            : (res?.reason || 'Need more review history before optimizing.');
+        }
+      } catch (err) {
+        if (!disposed && !signal.aborted) optimizerStatus.textContent = err instanceof Error ? err.message : String(err);
+      } finally {
+        if (!disposed && !signal.aborted) optimizeBtn.disabled = false;
+      }
+    }, { signal });
+    optimizerRow.append(optimizeBtn);
+    if (typeof onResetWeights === 'function') {
+      resetWeightsBtn = element('button', 'fc-util-btn', 'Reset weights');
+      resetWeightsBtn.type = 'button';
+      resetWeightsBtn.hidden = true;
+      resetWeightsBtn.addEventListener('click', async () => {
+        resetWeightsBtn.disabled = true;
+        try {
+          await onResetWeights();
+          if (!disposed && !signal.aborted) optimizerStatus.textContent = 'Reset to default FSRS-6 weights.';
+        } catch (err) {
+          if (!disposed && !signal.aborted) optimizerStatus.textContent = err instanceof Error ? err.message : String(err);
+        } finally {
+          if (!disposed && !signal.aborted) resetWeightsBtn.disabled = false;
+        }
+      }, { signal });
+      optimizerRow.append(resetWeightsBtn);
+    }
+    optimizerRow.append(optimizerStatus);
+    root.append(optimizerRow);
+  }
   const stateNodes = states.map(([key, label]) => {
     const segment = element('span', 'fc-state-segment'); segment.dataset.state = key; stateBar.append(segment);
     const item = element('li'); item.dataset.state = key;
@@ -79,7 +123,7 @@ export function mountDashboard({ container, signal }) {
     const accessible = `${chart.title}: ${descriptions.length ? descriptions.join('; ') : 'No data available.'}`;
     chart.svg.setAttribute('aria-label', accessible);
   }
-  function update(statistics) {
+  function update(statistics, _summary, settings) {
     if (disposed || signal.aborted) return;
     loading.hidden = statistics != null;
     const total = states.reduce((sum, [key]) => sum + count(statistics?.states?.[key]), 0);
@@ -91,6 +135,9 @@ export function mountDashboard({ container, signal }) {
     // Equal-width cards must share SVG proportions so baselines and captions align.
     const width = Math.max(320, Array.isArray(statistics?.due) ? statistics.due.length * 64 : 0, Array.isArray(statistics?.activity) ? statistics.activity.length * 48 : 0);
     renderChart(due, statistics?.due, 'due', width); renderChart(activity, statistics?.activity, 'activity', width);
+    if (resetWeightsBtn) {
+      resetWeightsBtn.hidden = !Array.isArray(settings?.weights);
+    }
   }
   function dispose() {
     if (disposed) return;

@@ -11,6 +11,8 @@ export interface MakeFlashcardDraft {
 	selectedText: string;
 	sessionTitle: string;
 	anchor: { x: number; y: number };
+	/** When present, links the new flashcard cue directly to this canonical Knowledge Graph proposition via `mint-cue` so FSRS-6 reviews update epistemic retrievability. */
+	propositionId?: string;
 }
 
 interface DeckSummary {
@@ -96,8 +98,9 @@ export function MakeFlashcardPopover({
 	const save = async () => {
 		const q = question.trim();
 		const a = answer.trim();
-		if (!q || !a) {
-			setError("Both question and answer are required.");
+		const isCloze = /\{\{c\d+::/.test(q);
+		if (!q || (!a && !isCloze)) {
+			setError("Question and answer are required (or use {{c1::...}} cloze syntax).");
 			return;
 		}
 		setSaving(true);
@@ -113,13 +116,30 @@ export function MakeFlashcardPopover({
 				if (!targetDeckId) throw new Error("Could not create deck.");
 			}
 			const name = q.replace(/\s+/g, " ").slice(0, 72);
-			await callFlashcards("create-card", {
-				deckId: targetDeckId,
-				name,
-				question: q,
-				answer: a,
-				requestId: crypto.randomUUID(),
-			});
+			let savedViaGraph = false;
+			if (draft.propositionId) {
+				try {
+					await callFlashcards("mint-cue", {
+						propositionId: draft.propositionId,
+						deckId: targetDeckId,
+						deckName: draft.sessionTitle.trim() || undefined,
+						question: q,
+						answer: a,
+					});
+					savedViaGraph = true;
+				} catch {
+					// If the proposition was removed/archived from the graph, fall back to a manual card.
+				}
+			}
+			if (!savedViaGraph) {
+				await callFlashcards("create-card", {
+					deckId: targetDeckId,
+					name,
+					question: q,
+					answer: a,
+					requestId: crypto.randomUUID(),
+				});
+			}
 			setSaved(true);
 			setTimeout(() => onClose(), 550);
 		} catch (err) {

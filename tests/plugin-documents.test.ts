@@ -111,7 +111,7 @@ it("joins mixed PDF pages and gives truthful extraction/skipped-image notices, n
 	assert.deepEqual(await service.convert(upload("%PDF-x", "mixed.pdf"), signal()), {
 		name: "mixed.pdf", markdown: joinPages(pages), notices: [
 			"PDF text extraction may contain errors; check the result against the original.",
-			"Skipped 2 image-only pages; OCR is not supported.",
+			"Skipped 2 image-only pages; configure a vision-capable PDF Reader model in Settings to enable Vision OCR.",
 		],
 	});
 	const textOnly = createPluginDocumentConverter({ convertPdf: stub() });
@@ -127,7 +127,7 @@ it("distinguishes all-image OCR refusal from blank/all-empty PDFs, including emp
 		await recovered(service);
 	}
 	const service = createPluginDocumentConverter({ convertPdf: stub(converted([{ kind: "image-only", number: 1 }, { kind: "empty", number: 2 }])) });
-	await assert.rejects(service.convert(upload("%PDF-x"), signal()), refusal(400, /OCR is not supported/));
+	await assert.rejects(service.convert(upload("%PDF-x"), signal()), refusal(400, /Vision OCR/));
 	await recovered(service);
 });
 

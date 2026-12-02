@@ -1,7 +1,7 @@
 import { ChatInputError, type PluginProblemSubmissionInput } from "../core/input-events.ts";
 import { activeProblemOf, activeProblemOccurrenceOf, newMessageId, type LhMessage } from "../core/native-messages.ts";
 import { clonePluginQuestionJson, freezePluginQuestionValue, samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
-import { preparePluginProblemSubmissionImages } from "../core/plugin-submissions.ts";
+import { extractEmbeddedImageDataUrls, preparePluginProblemSubmissionImages } from "../core/plugin-submissions.ts";
 import { validatePluginProblemSubmission, readPluginProblemSubmission, type PluginProblemSnapshot, type PluginProblemProcessingOutcome, type PluginProblemSubmission } from "../core/plugin-problems.ts";
 import type { PluginProblemResolution } from "./plugin-host.ts";
 
@@ -69,10 +69,19 @@ export function preparePluginProblemSubmission(record: { id: string; kind?: stri
       const pending = requirePluginProblemTarget(current, target);
       if (current.id !== chatId || JSON.stringify(pending) !== captured) throw new ChatInputError("This problem changed. Sync the saved session before trying again.");
       if (snapshot.requiresProcessing && !processingSettled) throw new ChatInputError("Submission processing has not completed");
-      const envelope = readPluginProblemSubmission({ ...saved, ...(snapshot.requiresProcessing ? { processing } : {}), submittedAt: new Date().toISOString() });
+      const embedded = extractEmbeddedImageDataUrls(saved.submission);
+      // Keep envelope.images strictly to external user-attached photos so
+      // inline sketch renderers (which already display submission.imageDataUrl)
+      // never duplicate the image in the transcript; native-messages.ts appends
+      // embedded submission images directly to the multimodal LLM turn payload.
+      const envelope = readPluginProblemSubmission({
+        ...saved,
+        ...(snapshot.requiresProcessing ? { processing } : {}),
+        submittedAt: new Date().toISOString(),
+      });
       if (!envelope) throw new ChatInputError("Invalid problem submission outcome");
       return [{ id: newMessageId(), role: "custom", customType: "plugin-problem-submission", display: true,
-        content: JSON.stringify({ ...envelope, images: undefined }), details: envelope, timestamp: Date.now() }];
+        content: JSON.stringify({ ...envelope, submission: embedded.sanitized, images: undefined }), details: envelope, timestamp: Date.now() }];
     },
   };
 }

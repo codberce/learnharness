@@ -3,16 +3,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
 import { ArrowDownIcon, CameraIcon, ChevronRightIcon, ImagePlusIcon, PlayIcon, XIcon } from "lucide-react";
-import { normalizeImageFiles, type CapturedImage } from "@/lib/image-capture";
+import { MAX_CAPTURED_IMAGES, normalizeImageFiles, type CapturedImage } from "@/lib/image-capture";
 import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
-import { useEnterSubmits } from "@/components/enter-submits";
+import { useEnterSubmits, useEnterSubmitsThinking } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput, pathInputClassName } from "@/components/path-input";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { QuestionPreview } from "@/components/question-preview";
+import { countWords, detectWordCountTarget } from "@/src/core";
 import { cn } from "@/lib/utils";
 import {
 	buildAnswer,
@@ -401,6 +402,7 @@ function QuestionDockForm({
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
 	const kind = toolQuestionKind(toolName);
 	const controller = useOptionalInteractionLayers();
+	const enterSubmitsThinking = useEnterSubmitsThinking();
 	const rootRef = useRef<HTMLDivElement>(null);
 	const questionPartRef = useRef<HTMLDivElement>(null);
 	const optionsRef = useRef<HTMLDivElement>(null);
@@ -474,7 +476,7 @@ function QuestionDockForm({
 		const normalized = await normalizeImageFiles(files, dockImagesRef.current.length);
 		if (normalized.length > 0) {
 			setDockImages((prev) => {
-				const next = [...prev, ...normalized].slice(0, 6);
+				const next = [...prev, ...normalized].slice(0, MAX_CAPTURED_IMAGES);
 				dockImagesRef.current = next;
 				return next;
 			});
@@ -1205,15 +1207,15 @@ function QuestionDockForm({
 									onEscape();
 									return;
 								}
-								// Chat convention: Enter submits, Shift+Enter is a newline;
-								// ⌘/Ctrl+Enter also submits (universal across the app).
-								if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+								// Honors general.enterSubmitsThinking (default false so Enter inserts
+								// newlines for multi-paragraph answers/essays; ⌘/Ctrl+Enter submits).
+								if (e.key === "Enter" && (e.metaKey || e.ctrlKey || (enterSubmitsThinking && !e.shiftKey))) {
 									e.preventDefault();
 									submit();
 								}
 							}}
 							placeholder="Type your answer…"
-							className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
+							className="field-sizing-content lh-input max-h-96 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 						/>
 					) : (
 						<PathInput
@@ -1235,17 +1237,14 @@ function QuestionDockForm({
 									onEscape();
 									return;
 								}
-								// THE STANDARD CHORD (owner round 5, 2026-10-05): Enter
-								// submits, Shift+Enter is a newline, ⌘/Ctrl+Enter works
-								// too — identical to the practice dock and the composer.
-								if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+								if (e.key === "Enter" && (e.metaKey || e.ctrlKey || (enterSubmitsThinking && !e.shiftKey))) {
 									e.preventDefault();
 									submit();
 								}
 							}}
 							placeholder="Why this answer? Whatever comes to mind."
 							className={cn(
-								"field-sizing-content lh-input max-h-48 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70",
+								"field-sizing-content lh-input max-h-96 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70",
 								// Phase-scaled prominence: teaching invites depth,
 								// probing stays quick.
 								phase === "teach" ? "min-h-[4.5rem]" : "min-h-10",
@@ -1300,8 +1299,29 @@ function QuestionDockForm({
 								<ImagePlusIcon className="size-4" />
 							</button>
 							<span aria-hidden className={cn("pl-0.5 text-xs text-muted-foreground", !compactionRunning && "hidden sm:inline")}>
-								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+								{compactionRunning
+									? "compacting session…"
+									: enterSubmitsThinking
+										? "↵ submits · ⇧↵ newline"
+										: "⌘↵ submits · ↵ newline"}
 							</span>
+							{qd.mode === "text" && (() => {
+								const words = countWords(text);
+								const target = detectWordCountTarget(qd.question);
+								if (words < 10 && target === null) return null;
+								const met = target !== null && words >= target;
+								return (
+									<span
+										data-testid="question-word-count"
+										className={cn(
+											"pl-1.5 text-xs tabular-nums",
+											met ? "text-success" : "text-muted-foreground",
+										)}
+									>
+										{target !== null ? `${words} / ${target} words` : `${words} words`}
+									</span>
+								);
+							})()}
 						</div>
 						<Button
 							type="submit"

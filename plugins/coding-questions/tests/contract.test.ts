@@ -21,12 +21,14 @@ test("teacher/prober question and practice problem register separately with role
   const registered = calls[0] as PluginQuestionTypeDefinition;
   assert.equal(typeof registered.gradeAnswer, "function");
   assert.equal(typeof registered.validateQuestion, "function");
-  const { gradeAnswer: _grader, validateQuestion: _valQ, ...rest } = registered;
+  assert.equal(typeof registered.verifyQuestion, "function");
+  const { gradeAnswer: _grader, validateQuestion: _valQ, verifyQuestion: _verQ, ...rest } = registered;
   assert.deepEqual(rest, definition);
-  const problem = calls[1] as typeof problemDefinition & { processSubmission: unknown; validateProblem: unknown };
-  const { processSubmission, validateProblem, ...problemRest } = problem;
+  const problem = calls[1] as typeof problemDefinition & { processSubmission: unknown; validateProblem: unknown; verifyProblem: unknown };
+  const { processSubmission, validateProblem, verifyProblem, ...problemRest } = problem;
   assert.equal(typeof processSubmission, "function");
   assert.equal(typeof validateProblem, "function");
+  assert.equal(typeof verifyProblem, "function");
   assert.deepEqual(problemRest, problemDefinition);
   assert.equal(problemDefinition.tool.toolName, "coding_problem");
   assert.deepEqual(calls[2], { agents: ["practice"], text: practiceInstructions });

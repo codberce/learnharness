@@ -115,3 +115,6 @@ export * from "./calibration.ts";
 export * from "./derivation.ts";
 export * from "./textbook-compiler.ts";
 export * from "./vault-export.ts";
+export * from "./word-count.ts";
+export * from "./exam-log.ts";
+export * from "./syllabus.ts";

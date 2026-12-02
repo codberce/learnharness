@@ -62,8 +62,26 @@ export function activate(ctx: PluginBackendContext): () => void {
     }
     const catalog = await ctx.inference.catalog();
     assertActive();
-    const preferred = catalog.slots?.cheap?.model ?? catalog.slots?.strong?.model ?? catalog.models?.[0];
-    if (!preferred) throw new Error("Configure a vision-capable model in Settings to transcribe handwriting to LaTeX.");
+    const modelsList = Array.isArray(catalog.models) ? catalog.models : [];
+    const supportsImage = (ref: { provider: string; id: string } | undefined): boolean => {
+      if (!ref) return false;
+      const entry = modelsList.find((m) => m.provider === ref.provider && m.id === ref.id) as { input?: readonly string[] } | undefined;
+      if (!entry || !Array.isArray(entry.input)) return true; // unknown metadata: allow explicit slot
+      return entry.input.includes("image");
+    };
+    const slotCandidates = [
+      catalog.slots?.vision?.model,
+      catalog.slots?.strong?.model,
+      catalog.slots?.cheap?.model,
+    ].filter((m): m is { provider: string; id: string } => Boolean(m));
+    const preferred =
+      slotCandidates.find((m) => supportsImage(m)) ??
+      modelsList.find((m) => (m as { input?: readonly string[] }).input?.includes("image")) ??
+      slotCandidates[0] ??
+      modelsList[0];
+    if (!preferred || !supportsImage(preferred)) {
+      throw new Error("Configure a vision-capable model in Settings to transcribe handwriting to LaTeX.");
+    }
     const msg = await ctx.inference.complete({
       model: { provider: preferred.provider, id: preferred.id },
       purpose: "user",

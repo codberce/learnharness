@@ -25,6 +25,8 @@ import { findTool } from "./tools/find.ts";
 import { grepTool } from "./tools/grep.ts";
 import { createShowImageTool } from "./tools/show-image.ts";
 import { derivationExerciseTool } from "./tools/derivation.ts";
+import { examLogTools, examReadTools, type ExamLogToolContext } from "./tools/exam-log.ts";
+import { syllabusReadTools, syllabusTools, type SyllabusToolContext } from "./tools/syllabus.ts";
 import { healToolRecord } from "./tools/heal.ts";
 import type { GraphStore } from "../core/ports.ts";
 
@@ -277,6 +279,9 @@ export interface ProberToolContext extends ProbeDoneContext {
 	 *  Absent = the gate is closed, no map tools (tests drive this seam). */
 	graphStore?: GraphStore;
 	epistemicOf?: GraphToolContext["epistemicOf"];
+	sourceOrganization?: GraphToolContext["sourceOrganization"];
+	examLog?: ExamLogToolContext;
+	syllabus?: SyllabusToolContext;
 }
 
 /** The prober's tool set: probe quiz (no nodeId) + ask + the learner-fs
@@ -339,10 +344,12 @@ export function createProberTools(
 				// opened.
 				...(ctx.graphStore
 					? {
-						...proberGraphTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore, epistemicOf: ctx.epistemicOf }),
-						...graphQueryTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore, epistemicOf: ctx.epistemicOf }),
+						...proberGraphTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore, epistemicOf: ctx.epistemicOf, sourceOrganization: ctx.sourceOrganization }),
+						...graphQueryTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore, epistemicOf: ctx.epistemicOf, sourceOrganization: ctx.sourceOrganization }),
 					}
 					: {}),
+				...(ctx.examLog ? examReadTools(ctx.examLog) : {}),
+				...(ctx.syllabus ? syllabusReadTools(ctx.syllabus) : {}),
 				...done,
 			},
 				withoutMechanics(enabled),
@@ -407,6 +414,9 @@ export interface TeacherToolContext extends PlanToolContext {
 	/** Read-only knowledge graph lookup for mid-lesson analogies, detours, and prerequisite checks. */
 	graphStore?: GraphStore;
 	epistemicOf?: GraphToolContext["epistemicOf"];
+	sourceOrganization?: GraphToolContext["sourceOrganization"];
+	examLog?: ExamLogToolContext;
+	syllabus?: SyllabusToolContext;
 }
 
 /**
@@ -475,8 +485,10 @@ export function createTeacherTools(
 			...planTools(ctx),
 			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
 			...(ctx.graphStore
-				? graphQueryTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore, epistemicOf: ctx.epistemicOf })
+				? graphQueryTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore, epistemicOf: ctx.epistemicOf, sourceOrganization: ctx.sourceOrganization })
 				: {}),
+			...(ctx.examLog ? examLogTools(ctx.examLog) : {}),
+			...(ctx.syllabus ? syllabusTools(ctx.syllabus) : {}),
 		},
 		withoutMechanics(enabled),
 		),

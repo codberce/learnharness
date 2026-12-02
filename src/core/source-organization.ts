@@ -157,3 +157,64 @@ export function placeImportedSource(state: SourceOrganization, sourceId: string,
 	next.placements = { ...next.placements, [sourceId]: { folderId: parentId } };
 	return next;
 }
+
+/** Expand selected folder IDs to include all nested descendant folder IDs. */
+export function expandFolderSubtreeIds(
+	organization: SourceOrganization,
+	selectedFolderIds: readonly string[],
+): Set<string> {
+	const out = new Set<string>();
+	const valid = new Set(organization.folders.map((f) => f.id));
+	const childrenByParent = new Map<string, string[]>();
+	for (const f of organization.folders) {
+		if (f.parentId !== null) {
+			let list = childrenByParent.get(f.parentId);
+			if (!list) childrenByParent.set(f.parentId, (list = []));
+			list.push(f.id);
+		}
+	}
+	const stack = selectedFolderIds.filter((id) => valid.has(id));
+	while (stack.length > 0) {
+		const cur = stack.pop()!;
+		if (out.has(cur)) continue;
+		out.add(cur);
+		for (const child of childrenByParent.get(cur) ?? []) {
+			if (!out.has(child)) stack.push(child);
+		}
+	}
+	return out;
+}
+
+/** Return all source IDs (sessions and imported notes) placed inside any selected folder or its descendants. */
+export function sourceIdsInFolders(
+	organization: SourceOrganization,
+	selectedFolderIds: readonly string[],
+): Set<string> {
+	const folderSet = expandFolderSubtreeIds(organization, selectedFolderIds);
+	const out = new Set<string>();
+	if (folderSet.size === 0) return out;
+	for (const [sourceId, placement] of Object.entries(organization.placements)) {
+		if (placement?.folderId && folderSet.has(placement.folderId)) {
+			out.add(sourceId);
+		}
+	}
+	return out;
+}
+
+/** Resolve a human-readable folder path (e.g. "Matematică / Analiză") for a source ID, or null if root/unplaced. */
+export function folderPathForSource(organization: SourceOrganization, sourceId: string): string | null {
+	const placement = placementOf(organization, sourceId);
+	if (!placement?.folderId) return null;
+	const byId = new Map(organization.folders.map((f) => [f.id, f]));
+	const parts: string[] = [];
+	const seen = new Set<string>();
+	let cur: string | null = placement.folderId;
+	while (cur && !seen.has(cur)) {
+		seen.add(cur);
+		const folder = byId.get(cur);
+		if (!folder) break;
+		parts.unshift(folder.name);
+		cur = folder.parentId;
+	}
+	return parts.length > 0 ? parts.join(" / ") : null;
+}

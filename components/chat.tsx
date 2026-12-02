@@ -280,6 +280,7 @@ export function Chat({
 	initialConfigured = false,
 	kind = "teach",
 	daily = false,
+	dailyScope,
 }: {
 	chatId: string;
 	title: string;
@@ -293,6 +294,8 @@ export function Chat({
 	/** True when this session is a Daily Adaptive Practice run isolated from
 	 *  the sidebar's project list. */
 	daily?: boolean;
+	/** Optional subject/folder scope for folder-scoped daily practice sessions. */
+	dailyScope?: string;
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
 	 * (navigated away mid-turn, returned while in flight). */
@@ -903,10 +906,20 @@ export function Chat({
 	}, [chatId, router]);
 	const startFreshDailySet = useCallback(async () => {
 		try {
+			const folderIds = dailyScope?.startsWith("folders:")
+				? dailyScope.slice("folders:".length).split(",").map((s) => s.trim()).filter(Boolean)
+				: undefined;
+			// Preserve the subject folder label in the new daily set title (e.g. "Daily Practice · Matematică · Dec 2").
+			const titleParts = title.split(" · ").map((s) => s.trim()).filter(Boolean);
+			const folderLabel = folderIds && folderIds.length > 0 && titleParts.length >= 3 ? titleParts[1] : undefined;
 			const res = await fetch("/api/practice/daily-queue", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ limit: 8, fresh: true }),
+				body: JSON.stringify({
+					limit: 8,
+					fresh: true,
+					...(folderIds && folderIds.length > 0 ? { folderIds, ...(folderLabel ? { folderLabel } : {}) } : {}),
+				}),
 			});
 			if (!res.ok) return;
 			const data = (await res.json()) as { id?: string };
@@ -917,19 +930,38 @@ export function Chat({
 		} catch (err) {
 			console.error("fresh daily practice failed:", err);
 		}
-	}, [router]);
+	}, [dailyScope, router, title]);
 	const [ttsEnabled, setTtsEnabled] = useState(false);
 	useEffect(() => {
+		let cancelled = false;
+		let hasLocal = false;
 		try {
 			const v = localStorage.getItem("lh:tts-enabled");
-			if (v !== null) setTtsEnabled(v !== "0");
+			if (v !== null) {
+				hasLocal = true;
+				setTtsEnabled(v !== "0");
+			}
 		} catch {}
+		fetch("/api/settings", { cache: "no-store" })
+			.then((res) => (res.ok ? (res.json() as Promise<{ settings?: { general?: { ttsEnabled?: boolean } }; general?: { ttsEnabled?: boolean } }>) : null))
+			.then((data) => {
+				const enabled = data?.settings?.general?.ttsEnabled ?? data?.general?.ttsEnabled;
+				if (cancelled || typeof enabled !== "boolean") return;
+				setTtsEnabled(enabled);
+				try { localStorage.setItem("lh:tts-enabled", enabled ? "1" : "0"); } catch {}
+			})
+			.catch(() => {
+				if (!hasLocal && !cancelled) setTtsEnabled(false);
+			});
 		const onPref = (ev: Event) => {
 			const detail = (ev as CustomEvent<boolean>).detail;
 			if (typeof detail === "boolean") setTtsEnabled(detail);
 		};
 		window.addEventListener("lh:tts-pref-changed", onPref);
-		return () => window.removeEventListener("lh:tts-pref-changed", onPref);
+		return () => {
+			cancelled = true;
+			window.removeEventListener("lh:tts-pref-changed", onPref);
+		};
 	}, []);
 	const submitInlineBranch = async () => {
 		if (!editingBranchMsg || branchingInline) return;

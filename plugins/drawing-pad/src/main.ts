@@ -67,10 +67,12 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
           if (pad.closed || signal.aborted) return;
           const mounted = mountSheet(container, ctx, sheets, state, context.view.input, signal, () => {
             close(pad);
-            // Submit directly through the host's active composer submit button (no chat text needed).
+            // Submit directly through the host's active Practice dock or Composer submit button (no chat text needed).
             if (typeof document !== "undefined") {
               queueMicrotask(() => {
-                const submitBtn = document.querySelector<HTMLButtonElement>('button[type="submit"]:not(:disabled), button[aria-label*="Send"]:not(:disabled)');
+                const submitBtn = document.querySelector<HTMLButtonElement>(
+                  'button[data-testid="practice-send"]:not(:disabled), form[data-testid="composer"] button[type="submit"]:not(:disabled), [data-testid="question-dock"] button[type="submit"]:not(:disabled), [data-testid="plugin-question-dock"] button[type="submit"]:not(:disabled), button[aria-label*="Send"]:not(:disabled)',
+                );
                 submitBtn?.click();
               });
             }
@@ -232,7 +234,15 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         id: SKETCH_QUESTION_TYPE_ID,
         supportedContractVersions: [1],
         mountAnswerEditor: (container, props) => mountSketchAnswerEditor(container, props as never, ocrLatex),
-        mountAnswered: (container, props) => mountSketchAnswered(container, props.answer as unknown as SketchAnswerValue, props.signal),
+        mountAnswered: (container, props) =>
+          mountSketchAnswered(container, props.answer as unknown as SketchAnswerValue, props.signal, {
+            ui: ctx.ui,
+            question: typeof props.input?.question === "string" ? props.input.question : undefined,
+            modelSolution: typeof (props.input?.payload as { modelSolution?: unknown } | undefined)?.modelSolution === "string"
+              ? ((props.input?.payload as { modelSolution: string }).modelSolution)
+              : undefined,
+            footerContainer: props.footerContainer,
+          }),
       }));
     }
     if (typeof ctx.registerProblemRenderer === "function") {

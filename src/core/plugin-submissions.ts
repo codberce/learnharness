@@ -217,3 +217,42 @@ export function copyPluginSubmissionTarget(target: PluginSubmissionTarget): Plug
 export function copyPluginSubmissionHistory(messages: readonly LhMessage[]): PluginSubmissionContext["messages"] {
 	return freeze(structuredClone(messages)) as unknown as PluginSubmissionContext["messages"];
 }
+
+const DATA_URL_IMAGE_RE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i;
+
+/**
+ * Extract embedded `data:image/...;base64,...` strings from plugin answer/submission
+ * payloads (such as inline `sketch_question` / `sketch_probe` / `sketch_problem`)
+ * into real native `{ type: "image", mimeType, data }` blocks and replace the huge
+ * base64 data URL with a compact marker in the LLM-facing text JSON.
+ */
+export function extractEmbeddedImageDataUrls(value: unknown): { sanitized: unknown; images: ImageContent[] } {
+	const images: ImageContent[] = [];
+	const walk = (node: unknown): unknown => {
+		if (typeof node === "string") {
+			const m = DATA_URL_IMAGE_RE.exec(node.trim());
+			if (m) {
+				const mimeType = m[1]!.toLowerCase();
+				const data = m[2]!.replace(/\s+/g, "");
+				try {
+					const validated = preparePluginSubmissionImage({ type: "image", mimeType, data });
+					images.push({ ...validated });
+					return "[image attached]";
+				} catch {
+					return node;
+				}
+			}
+			return node;
+		}
+		if (Array.isArray(node)) return node.map(walk);
+		if (node && typeof node === "object") {
+			const out: Record<string, unknown> = {};
+			for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+				out[k] = walk(v);
+			}
+			return out;
+		}
+		return node;
+	};
+	return { sanitized: walk(value), images };
+}

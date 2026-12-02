@@ -43,6 +43,8 @@ export interface PluginProblemTypeDefinition<Q extends TSchema = TSchema, S exte
   problemSchema: Q;
   submissionSchema: S;
   validateProblem?: (context: PluginProblemValidationContext<Static<Q>>) => undefined | string[];
+  /** Optional asynchronous pose-time verification (e.g. non-blocking C++ modelSolution verification) run inside tool execute() with AbortSignal. */
+  verifyProblem?: (context: PluginProblemValidationContext<Static<Q>> & { readonly signal: AbortSignal }) => undefined | string[] | Promise<undefined | string[]>;
   validateSubmission?: (context: PluginProblemSubmissionValidationContext<Static<Q>, Static<S>>) => undefined | string[];
   processSubmission?: (context: PluginProblemProcessingContext<Static<Q>, Static<S>>) => JsonValue | Promise<JsonValue>;
 }
@@ -103,8 +105,9 @@ export interface PluginProblemSubmission {
 }
 
 /** Internal heterogeneous registry; public registration remains schema-generic. */
-export type NativePluginProblemDefinition = Omit<PluginProblemTypeDefinition, "validateProblem" | "validateSubmission" | "processSubmission"> & {
+export type NativePluginProblemDefinition = Omit<PluginProblemTypeDefinition, "validateProblem" | "verifyProblem" | "validateSubmission" | "processSubmission"> & {
   validateProblem?: (context: PluginProblemValidationContext<any>) => undefined | string[];
+  verifyProblem?: (context: PluginProblemValidationContext<any> & { readonly signal: AbortSignal }) => undefined | string[] | Promise<undefined | string[]>;
   validateSubmission?: (context: PluginProblemSubmissionValidationContext<any, any>) => undefined | string[];
   processSubmission?: (context: PluginProblemProcessingContext<any, any>) => JsonValue | Promise<JsonValue>;
 };
@@ -112,7 +115,7 @@ function questionAdapter(definition: PluginProblemTypeDefinition) {
   return { id: definition.id, label: definition.label, contractVersion: definition.contractVersion,
     incompatibleContractVersions: definition.incompatibleContractVersions, showThinking: true,
     probe: definition.tool, questionSchema: definition.problemSchema, answerSchema: definition.submissionSchema,
-    validateQuestion: definition.validateProblem as never, validateAnswer: definition.validateSubmission as never,
+    validateQuestion: definition.validateProblem as never, verifyQuestion: definition.verifyProblem as never, validateAnswer: definition.validateSubmission as never,
     gradeAnswer: definition.processSubmission as never };
 }
 export function preparePluginProblemType<Q extends TSchema, S extends TSchema>(definition: PluginProblemTypeDefinition<Q, S>): PluginProblemTypeDefinition<Q, S> {
@@ -121,6 +124,7 @@ export function preparePluginProblemType<Q extends TSchema, S extends TSchema>(d
     ...(prepared.incompatibleContractVersions ? { incompatibleContractVersions: prepared.incompatibleContractVersions } : {}),
     tool: prepared.probe!, problemSchema: prepared.questionSchema as Q, submissionSchema: prepared.answerSchema as S,
     ...(definition.validateProblem ? { validateProblem: definition.validateProblem } : {}),
+    ...(definition.verifyProblem ? { verifyProblem: definition.verifyProblem } : {}),
     ...(definition.validateSubmission ? { validateSubmission: definition.validateSubmission } : {}),
     ...(definition.processSubmission ? { processSubmission: definition.processSubmission } : {}) });
 }

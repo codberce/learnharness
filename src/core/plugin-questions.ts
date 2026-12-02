@@ -37,6 +37,8 @@ export interface PluginQuestionTypeDefinition<Q extends TSchema = TSchema, A ext
 	probe?: { toolName: string; description: string };
 	teach?: { toolName: string; description: string };
 	validateQuestion?: (context: PluginQuestionValidationContext<Static<Q>>) => undefined | string[];
+	/** Optional asynchronous pose-time verification (e.g. non-blocking C++ modelSolution verification) run inside tool execute() with AbortSignal. */
+	verifyQuestion?: (context: PluginQuestionValidationContext<Static<Q>> & { readonly signal: AbortSignal }) => undefined | string[] | Promise<undefined | string[]>;
 	validateAnswer?: (context: PluginQuestionAnswerValidationContext<Static<Q>, Static<A>>) => undefined | string[];
 	gradeAnswer?: (context: PluginQuestionGradingContext<Static<Q>, Static<A>>) => JsonValue | Promise<JsonValue>;
 }
@@ -343,6 +345,7 @@ function prepareDefinition<Q extends TSchema, A extends TSchema>(definition: Plu
 		const callback = definition[key];
 		if (callback !== undefined && (typeof callback !== "function" || ["[object AsyncFunction]", "[object GeneratorFunction]", "[object AsyncGeneratorFunction]"].includes(Object.prototype.toString.call(callback)))) throw new Error(`Plugin question ${key} must be synchronous`);
 	}
+	if (definition.verifyQuestion !== undefined && typeof definition.verifyQuestion !== "function") throw new Error("Plugin question verifyQuestion must be a function");
 	if (definition.gradeAnswer !== undefined && typeof definition.gradeAnswer !== "function") throw new Error("Plugin question gradeAnswer must be a function");
 	return freezePluginQuestionValue({
 		id: definition.id, label: definition.label, contractVersion: definition.contractVersion,
@@ -352,6 +355,7 @@ function prepareDefinition<Q extends TSchema, A extends TSchema>(definition: Plu
 		...variants,
 		...(incompatible !== undefined ? { incompatibleContractVersions: [...new Set(incompatible)] } : {}),
 		...(definition.validateQuestion ? { validateQuestion: definition.validateQuestion } : {}),
+		...(definition.verifyQuestion ? { verifyQuestion: definition.verifyQuestion } : {}),
 		...(definition.validateAnswer ? { validateAnswer: definition.validateAnswer } : {}),
 		...(definition.gradeAnswer ? { gradeAnswer: definition.gradeAnswer } : {}),
 	});

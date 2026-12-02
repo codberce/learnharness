@@ -1,6 +1,7 @@
 import { readBoundedFormData, FormBodyLimitError } from "../../lib/bounded-form-data.ts";
 import { convertPdf } from "../agent/subagents/pdf-ops.ts";
 import { joinPages } from "../agent/subagents/pdf-markdown.ts";
+import { ocrImageOnlyPdfPages, type PdfPageOcrFn } from "./pdf-ocr.ts";
 import { PluginHostError } from "./plugin-host.ts";
 
 export const MAX_DOCUMENT_BODY_BYTES = 26 * 1024 * 1024;
@@ -13,8 +14,9 @@ const CONTROL = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/;
 /** Pure upload conversion only: no learning, provider, or storage services.
  * Compose ONE instance process-wide. The fail-fast slot covers body reading,
  * conversion, and converter teardown, even after the caller has aborted. */
-export function createPluginDocumentConverter(deps: { convertPdf?: typeof convertPdf } = {}) {
+export function createPluginDocumentConverter(deps: { convertPdf?: typeof convertPdf; ocrPdfPages?: PdfPageOcrFn } = {}) {
 	const pdfConverter = deps.convertPdf ?? convertPdf;
+	const ocrPages = deps.ocrPdfPages ?? ocrImageOnlyPdfPages;
 	let busy = false;
 	return {
 		async convert(request: Request, signal: AbortSignal): Promise<{ name: string; markdown: string; notices: string[] }> {
@@ -54,13 +56,32 @@ export function createPluginDocumentConverter(deps: { convertPdf?: typeof conver
 					signal.throwIfAborted();
 					if (pdf.kind === "unreadable") throw new PluginHostError(400, "Could not open this PDF.");
 					if (pdf.kind === "too-long") throw new PluginHostError(400, "Too long. Max 1,000 pages.");
-					const skipped = pdf.pages.filter((page) => page.kind === "image-only").length;
-					if (!pdf.pages.some((page) => page.kind === "text" && page.markdown.trim())) {
-						throw new PluginHostError(400, skipped ? "OCR is not supported. This PDF has no extractable text." : "This PDF is blank or contains no extractable text.");
+					const hasImageOnly = pdf.pages.some((page) => page.kind === "image-only");
+					const ocr = hasImageOnly
+						? await ocrPages(bytes, pdf.pages, { signal })
+						: { pages: pdf.pages, ocrCount: 0, remainingImageOnly: 0, available: false };
+					signal.throwIfAborted();
+					const skipped = ocr.remainingImageOnly;
+					if (!ocr.pages.some((page) => page.kind === "text" && page.markdown.trim())) {
+						throw new PluginHostError(
+							400,
+							skipped
+								? "Scanned PDF requires Vision OCR — configure a vision-capable PDF Reader model in Settings. This PDF has no extractable text."
+								: "This PDF is blank or contains no extractable text.",
+						);
 					}
-					markdown = joinPages(pdf.pages);
+					markdown = joinPages(ocr.pages);
 					notices.push("PDF text extraction may contain errors; check the result against the original.");
-					if (skipped) notices.push(`Skipped ${skipped} image-only ${skipped === 1 ? "page" : "pages"}; OCR is not supported.`);
+					if (ocr.ocrCount > 0) notices.push(`Transcribed ${ocr.ocrCount} scanned ${ocr.ocrCount === 1 ? "page" : "pages"} with Vision OCR.`);
+					if (skipped) {
+						notices.push(
+							ocr.available
+								? (ocr.capReached && !(ocr.failedCount && ocr.failedCount > 0)
+									? `Skipped ${skipped} remaining image-only ${skipped === 1 ? "page" : "pages"} (OCR page cap reached).`
+									: `Skipped ${skipped} image-only ${skipped === 1 ? "page" : "pages"} (Vision OCR could not transcribe ${ocr.failedCount ? `${ocr.failedCount} failed` : "them"}${ocr.capReached ? "; OCR page cap also reached" : ""}).`)
+								: `Skipped ${skipped} image-only ${skipped === 1 ? "page" : "pages"}; configure a vision-capable PDF Reader model in Settings to enable Vision OCR.`,
+						);
+					}
 				} else {
 					try { markdown = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
 					catch { throw new PluginHostError(400, "This document is not valid UTF-8 text."); }

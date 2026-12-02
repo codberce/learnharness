@@ -35,7 +35,7 @@
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
-import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugin-submissions.ts";
+import { extractEmbeddedImageDataUrls, type PluginSubmissionImages, type PluginSubmissionOccurrence } from "./plugin-submissions.ts";
 import { ImmutableReadCache } from "./immutable-data.ts";
 import { QUESTION_TOOLS, type PendingQuestion } from "./pending.ts";
 import { pluginProblemForCall, readPluginProblemSubmission, type PluginProblemSnapshot } from "./plugin-problems.ts";
@@ -704,9 +704,13 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 			// full-history fallback, including the summary text.
 			if (marker.customType === "compaction" && head !== null) continue;
 			const problemSubmission = marker.customType === "plugin-problem-submission" ? readPluginProblemSubmission(marker.details) : null;
+			const embeddedProblemImages = problemSubmission ? extractEmbeddedImageDataUrls(problemSubmission.submission).images : [];
+			const problemAnswerImages = problemSubmission
+				? [...(problemSubmission.images?.submission ?? []), ...embeddedProblemImages]
+				: undefined;
 			out.push({
 				role: "user",
-				content: problemSubmission ? nativeAnswerContent(marker.content, { answer: problemSubmission.images?.submission, thinking: problemSubmission.images?.thinking })
+				content: problemSubmission ? nativeAnswerContent(marker.content, { answer: problemAnswerImages?.length ? problemAnswerImages : undefined, thinking: problemSubmission.images?.thinking })
 					: [{ type: "text", text: marker.customType === "practice-thinking" || marker.customType === "side-question" ? expandCitationsForModel(marker.content) : marker.content }, ...(marker.customType === "practice-thinking"
 						? (marker.details as { images?: ImageContent[] } | null)?.images ?? [] : [])],
 				timestamp: marker.timestamp,

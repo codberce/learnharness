@@ -1013,11 +1013,15 @@ export function GraphView({
 	onPracticeSelectionChange,
 	onPracticePropositions,
 	onChainSelectClose,
+	onFolderScopeChange,
 	folderFilterSlot,
 }: {
 	/** Where the folder filter control portals: the home header's top-left
 	 *  chrome, after the sidebar toggle. Absent → no folder filter control. */
 	folderFilterSlot?: HTMLElement | null;
+	/** Reports the currently active top-level folder filter choices up to Home so
+	 *  the Daily Practice strip scopes cleanly to the chosen subject folder(s). */
+	onFolderScopeChange?: (scope: { folderIds: string[]; label: string | null }) => void;
 	/** PRACTICE SELECT (owner vision, 2026-10-04): the LIFTED, persistent
 	 *  pick set — every check/clear in the chain table (however opened)
 	 *  reports the full node list up immediately; the composer-side chip
@@ -1141,18 +1145,31 @@ export function GraphView({
 		nodeSources: snapshot.nodeSessions,
 		impLinks: snapshot.impLinks,
 	}), [organization, snapshot, folderSelection, listedFolders]);
+	useEffect(() => {
+		if (!onFolderScopeChange) return;
+		if (!organization || folderSelection.size === 0) {
+			onFolderScopeChange({ folderIds: [], label: null });
+			return;
+		}
+		const active = new Set([...folderSelection].filter((id) => listedFolders.has(id)));
+		const choices = organization.folders.filter((f) => active.has(f.id) && !(f.parentId !== null && active.has(f.parentId)));
+		const folderIds = choices.map((f) => f.id).sort();
+		const label = choices.length === 1 ? choices[0]!.name : choices.length > 1 ? `${choices.length} folders` : null;
+		onFolderScopeChange({ folderIds, label });
+	}, [organization, folderSelection, listedFolders, onFolderScopeChange]);
 	const epistemicCounts = useMemo<GraphEpistemicCounts | null>(() => {
 		if (!epistemicSnapshot) return null;
 		let due = 0;
 		let fragile = 0;
 		let unpracticed = 0;
 		for (const node of Object.values(epistemicSnapshot.nodes)) {
+			if (folderVisibleIds && !folderVisibleIds.has(node.nodeId)) continue;
 			if (node.flashcardStats.due || node.status === "decaying") due++;
 			if (node.status === "fragile" || node.status === "decaying" || node.status === "misconceived") fragile++;
 			if (node.status === "untested" || node.status === "lesson-active") unpracticed++;
 		}
 		return { due, fragile, unpracticed };
-	}, [epistemicSnapshot]);
+	}, [epistemicSnapshot, folderVisibleIds]);
 	const combinedFilterIds = useMemo(() => {
 		if (epistemicFilter === "all" || !epistemicSnapshot || !snapshot) return folderVisibleIds;
 		const matchedProps = new Set<string>();
@@ -1923,6 +1940,7 @@ export function GraphView({
 									setMakeCardDraft({
 										selectedText: node.statement,
 										sessionTitle: node.name,
+										propositionId: node.id,
 										anchor: {
 											x: rect ? rect.left + rect.width / 2 : window.innerWidth / 2,
 											y: rect ? rect.top + 24 : window.innerHeight / 3,

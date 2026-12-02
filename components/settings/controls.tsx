@@ -270,7 +270,7 @@ export function CommitInput({
 	onCommit: (next: string) => SettingsCommitResult;
 	ariaLabel: string;
 	testid?: string;
-	type?: "text" | "number";
+	type?: "text" | "number" | "date";
 	disabled?: boolean;
 	min?: number;
 	max?: number;
@@ -329,9 +329,15 @@ export function CommitInput({
 			min={min}
 			max={max}
 			step={step}
-			onInput={() => {
+			onInput={(e) => {
 				dirty.current = true;
 				revision.current++;
+				if (type === "date") {
+					const val = e.currentTarget.value;
+					if (!val || /^\d{4}-\d{2}-\d{2}$/.test(val)) {
+						void commit(e.currentTarget);
+					}
+				}
 			}}
 			onBlur={(e) => { void commit(e.currentTarget); }}
 			onKeyDown={(e) => {

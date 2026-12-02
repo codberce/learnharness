@@ -513,6 +513,21 @@ export function SettingsDialogBody({
 											/>
 										</SettingsRow>
 										<SettingsRow
+											label="Enter submits in thinking fields"
+											hint="Press Enter to submit inside practice thinking and free-recall answer boxes (off = Enter inserts a newline, ⌘/Ctrl+Enter submits — recommended for multi-paragraph essays)"
+											testid="general-row-enter-submits-thinking"
+										>
+											<Toggle
+												label="Enter submits in thinking fields"
+												checked={record.general?.enterSubmitsThinking === true}
+												onChange={(on) => {
+													try { localStorage.setItem("lh:enter-submits-thinking", on ? "1" : "0"); } catch {}
+													window.dispatchEvent(new CustomEvent("lh:enter-submits-thinking-changed", { detail: on }));
+													void write("general", { ...record.general, enterSubmitsThinking: on });
+												}}
+											/>
+										</SettingsRow>
+										<SettingsRow
 											label="Read aloud (TTS)"
 											hint="Show a Listen button on settled tutor messages using browser speech synthesis"
 											testid="general-row-tts"

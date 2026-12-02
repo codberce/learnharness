@@ -27,6 +27,8 @@ import { ThinkingBlock } from "@/components/thinking-block";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
+import { usePlugins } from "@/components/plugins";
+import { MakeFlashcardPopover, type MakeFlashcardDraft } from "@/components/make-flashcard-popover";
 
 /* TARGET NAMES (owner round 17, 2026-10-06): targets are normalized to
  * opaque node ids at the record seam (owner round 9 — the mastery trace
@@ -107,6 +109,16 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 	const reveal =
 		typeof part.reveal === "string" ? part.reveal : typeof input.solutionReveal === "string" ? input.solutionReveal : "";
 
+	const { snapshot: pluginSnapshot } = usePlugins();
+	const flashcardsEnabled = pluginSnapshot.plugins.some(
+		(p) => p.info.id === "flashcards" && p.info.enabled && p.phase === "active",
+	);
+	const [cardDraft, setCardDraft] = useState<MakeFlashcardDraft | null>(null);
+	const [mounted, setMounted] = useState(false);
+	useEffect(() => {
+		setMounted(true);
+	}, []);
+
 	// The dismissal synthesis: no verdict, no reveal — one muted line (the
 	// learner clicked; the record needs only the fact).
 	if (outcome === "dismissed") {
@@ -116,6 +128,8 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 			</div>
 		);
 	}
+	const problemInput = (part.problemInput ?? {}) as { mode?: unknown; target?: unknown; statement?: unknown };
+	const problemStatement = typeof problemInput.statement === "string" ? problemInput.statement : "";
 
 	return (
 		<div data-testid="conclude-card" className="lh-card-enter relative my-1 rounded-xl border bg-card p-4">
@@ -148,10 +162,35 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 					</div>
 				</>
 			)}
-			<MetadataPopover
-				concludeInput={input}
-				problemInput={(part.problemInput ?? {}) as { mode?: unknown; target?: unknown }}
-			/>
+			<div className="flex items-baseline gap-3">
+				<MetadataPopover
+					concludeInput={input}
+					problemInput={problemInput}
+				/>
+				{mounted && flashcardsEnabled && (
+					<button
+						type="button"
+						data-testid="conclude-save-card"
+						onClick={(e) => {
+							const rect = e.currentTarget.getBoundingClientRect();
+							const summary = [verdict, reveal].filter(Boolean).join("\n\n").slice(0, 1200);
+							const targetIds = Array.isArray((problemInput as { target?: unknown } | undefined)?.target)
+								? ((problemInput as { target: unknown[] }).target.filter((t): t is string => typeof t === "string" && t.trim().length > 0))
+								: [];
+							setCardDraft({
+								selectedText: summary || problemStatement,
+								sessionTitle: problemStatement.replace(/\s+/g, " ").slice(0, 60) || "Practice takeaway",
+								...(targetIds[0] ? { propositionId: targetIds[0] } : {}),
+								anchor: { x: rect.left + rect.width / 2, y: rect.bottom },
+							});
+						}}
+						className="mt-3 text-xs font-medium uppercase tracking-wide text-muted-foreground/75 transition-colors hover:text-foreground"
+					>
+						Save as card
+					</button>
+				)}
+			</div>
+			{cardDraft && <MakeFlashcardPopover draft={cardDraft} onClose={() => setCardDraft(null)} />}
 		</div>
 	);
 }

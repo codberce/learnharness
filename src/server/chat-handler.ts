@@ -800,6 +800,15 @@ export async function handleChatInput(
 	}
 	const warmupContext = contextNotes.length > 0 ? contextNotes.join("\n\n") : undefined;
 	const turnOpts = warmupContext ? { ...agentOpts, warmupContext } : agentOpts;
+	const sourceOrganization = () => stores.sourceOrganizationStore.read();
+	const examLog = { chatId };
+	const syllabus = {
+		getGraphAndEpistemic: () => ({
+			nodes: getGraph(stores.graphStore).nodes,
+			epistemic: loadSnapshot().epistemic,
+		}),
+		sourceOrganization,
+	};
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...turnOpts, teaching })
 		: record.kind === "practice"
@@ -814,7 +823,9 @@ export async function handleChatInput(
 							spawn: (job, input) => void jobRunner.runJob(job.id, input),
 							searchAvailable,
 						},
-						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore, epistemicOf } } : {}),
+						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore, epistemicOf, sourceOrganization } } : {}),
+						examLog,
+						syllabus,
 					},
 					turnOpts,
 				)
@@ -826,7 +837,9 @@ export async function handleChatInput(
 						jobStore: stores.jobStore,
 						spawn: (job, input) => void jobRunner.runJob(job.id, input),
 						searchAvailable,
-						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore, epistemicOf } : {}),
+						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore, epistemicOf, sourceOrganization } : {}),
+						examLog,
+						syllabus,
 					},
 					turnOpts,
 				)
@@ -838,7 +851,9 @@ export async function handleChatInput(
 						jobStore: stores.jobStore,
 						spawn: (job, input) => void jobRunner.runJob(job.id, input),
 						searchAvailable,
-						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore, epistemicOf } : {}),
+						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore, epistemicOf, sourceOrganization } : {}),
+						examLog,
+						syllabus,
 					},
 					turnOpts,
 				);
@@ -944,8 +959,10 @@ export async function handleChatInput(
 					// against it and the pipeline's batches share it.
 					triggerExtraction(stores, extraction, chatId, effective.graph.extractionChunkTokens);
 				}
-				// Closed-loop FSRS credit: when a practice problem concludes cleanly
-				// with no/minimal hints, credit those propositions in Flashcards.
+				// Closed-loop bidirectional FSRS sync:
+				// - Clean solves (null/R0/R1) advance matching Flashcards via FSRS (Good=3 / Easy=4)
+				// - Heavy hints (R3-R5 / solvedWithHints) record Hard (2)
+				// - Surrenders, movedOn, or structural misconceptions record Again (1) so forgotten items resurface
 				if (record.kind === "practice" && !isAborted) {
 					try {
 						const fullMsgs = stores.chatStore.getChat(chatId)?.messages ?? stamped;
@@ -955,8 +972,20 @@ export async function handleChatInput(
 						if (newConcludes) {
 							const evs = extractPracticeEvidence(chatId, fullMsgs);
 							const last = evs[evs.length - 1];
-							if (last && last.outcome === "solved" && (last.rung === null || last.rung === "R0" || last.rung === "R1")) {
-								void creditFlashcardsFromPractice(last.targetIds, last.rung === null ? 4 : 3);
+							if (last && last.targetIds.length > 0) {
+								if (last.outcome === "surrendered" || last.outcome === "movedOn" || last.missClass === "structural") {
+									void creditFlashcardsFromPractice(last.targetIds, 1);
+								} else if (last.outcome === "solved" && (last.rung === null || last.rung === "R0" || last.rung === "R1")) {
+									void creditFlashcardsFromPractice(last.targetIds, last.rung === null ? 4 : 3);
+								} else if (
+									last.outcome === "solvedWithHints" ||
+									last.rung === "R2" ||
+									last.rung === "R3" ||
+									last.rung === "R4" ||
+									last.rung === "R5"
+								) {
+									void creditFlashcardsFromPractice(last.targetIds, 2);
+								}
 							}
 						}
 					} catch {

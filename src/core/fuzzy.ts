@@ -13,10 +13,14 @@
  *  contiguity in one field adds +50 (query "glm flash" vs the id
  *  "z-ai/glm-5.3-flash" loses to a model whose id contains "glm flash"
  *  verbatim — as it should). */
+function foldSearchText(s: string): string {
+	return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[şș]/gi, "s").replace(/[ţț]/gi, "t").toLowerCase();
+}
+
 export function fuzzyScore(query: string, ...fields: string[]): number | null {
-	const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+	const tokens = foldSearchText(query).trim().split(/\s+/).filter(Boolean);
 	if (tokens.length === 0) return 0;
-	const hay = fields.map((f) => f.toLowerCase());
+	const hay = fields.map((f) => foldSearchText(f));
 
 	let total = 0;
 	for (const token of tokens) {

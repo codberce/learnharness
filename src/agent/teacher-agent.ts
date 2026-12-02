@@ -61,7 +61,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
 	"plan_init", "list_sessions", "list_propositions", "search_graph", "inspect_nodes", "trace_prerequisites",
-	"derivation_exercise",
+	"derivation_exercise", "record_exam_result", "list_exam_results", "syllabus_status", "syllabus_update",
 	"problem", "conclude", sendToUserTool.name,
 ] as const);
 

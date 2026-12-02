@@ -10,8 +10,9 @@ import { invalidInputResult, questionResult } from "./tool-execute.ts";
 
 /** Heterogeneous host registry: schemas are validated dynamically before these callbacks run.
  * TypeBox's Static<any> is unknown, so erase the callback payload explicitly, not the public SDK generic. */
-export type NativePluginQuestionDefinition = Omit<PluginQuestionTypeDefinition, "validateQuestion" | "validateAnswer" | "gradeAnswer"> & {
+export type NativePluginQuestionDefinition = Omit<PluginQuestionTypeDefinition, "validateQuestion" | "verifyQuestion" | "validateAnswer" | "gradeAnswer"> & {
 	validateQuestion?: (context: PluginQuestionValidationContext<any>) => undefined | string[];
+	verifyQuestion?: (context: PluginQuestionValidationContext<any> & { readonly signal: AbortSignal }) => undefined | string[] | Promise<undefined | string[]>;
 	validateAnswer?: (context: PluginQuestionAnswerValidationContext<any, any>) => undefined | string[];
 	gradeAnswer?: (context: PluginQuestionGradingContext<any, any>) => JsonValue | Promise<JsonValue>;
 };
@@ -61,6 +62,16 @@ export class PluginQuestionLedger {
 					if (!accepted.ok) return invalidInputResult(spec.toolName, accepted.problems);
 					if (variant === "teach" && (!accepted.value.nodeId || !this.nodeExists?.(accepted.value.nodeId)))
 						return invalidInputResult(spec.toolName, ["nodeId must identify a live node in this session's plan map."]);
+					if (definition.verifyQuestion) {
+						const combined = signal ? AbortSignal.any([signal, contribution.signal]) : contribution.signal;
+						const verifyProblems = await definition.verifyQuestion(
+							Object.freeze({ chatId: this.chatId, variant, contractVersion: definition.contractVersion, input: accepted.value, signal: combined }),
+						);
+						if (combined.aborted) throw new Error("Operation aborted");
+						if (Array.isArray(verifyProblems) && verifyProblems.length > 0) {
+							return invalidInputResult(spec.toolName, verifyProblems);
+						}
+					}
 					contribution.requireActive();
 					call.epoch.poses.set(call.index, { questionId: crypto.randomUUID(), input: accepted.value, contribution });
 					const ack = { ...questionResult(), details: {} };

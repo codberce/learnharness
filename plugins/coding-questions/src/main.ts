@@ -16,16 +16,19 @@ function mountRecordedTests(container: HTMLElement, ctx: PluginFrontendContext, 
 }
 
 export function activate(ctx: PluginFrontendContext): () => void {
-  const dryRun = async (answer: string, tests: CodingPayload["tests"]): Promise<CodingTestResult> => {
-    const raw = await ctx.call("dry-run", { answer, tests });
+  const dryRun = async (answer: string, tests: CodingPayload["tests"], runId?: string): Promise<CodingTestResult> => {
+    const raw = await ctx.call("dry-run", { answer, tests, ...(runId ? { runId } : {}) });
     const parsed = readTestResult(raw);
     if (!parsed) throw new Error("Unexpected dry-run result.");
     return parsed;
   };
+  const cancelDryRun = async (runId: string): Promise<void> => {
+    try { await ctx.call("cancel-dry-run", { runId }); } catch {}
+  };
   const unregisterQuestion = ctx.registerQuestionRenderer({
     id: QUESTION_TYPE_ID,
     supportedContractVersions: [1],
-    mountAnswerEditor: (container, props) => mountAnswerEditor(container, props, dryRun),
+    mountAnswerEditor: (container, props) => mountAnswerEditor(container, props, dryRun, cancelDryRun),
     mountAnswered(container, props) {
       if (props.signal.aborted) return;
       let questionCleanup: (() => void) | undefined;
@@ -51,7 +54,7 @@ export function activate(ctx: PluginFrontendContext): () => void {
   const unregisterProblem = ctx.registerProblemRenderer({
     id: PROBLEM_TYPE_ID,
     supportedContractVersions: [1],
-    mountSubmissionEditor: (container, props) => mountSubmissionEditor(container, props, dryRun),
+    mountSubmissionEditor: (container, props) => mountSubmissionEditor(container, props, dryRun, cancelDryRun),
     mountSubmitted(container, props) {
       if (props.signal.aborted) return;
       let codeCleanup: (() => void) | undefined;

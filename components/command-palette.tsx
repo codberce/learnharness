@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
 	ArchiveIcon,
 	BookOpenIcon,
+	ClipboardCheckIcon,
 	DumbbellIcon,
 	FileDownIcon,
 	GitBranchIcon,
@@ -21,9 +22,11 @@ import {
 	WaypointsIcon,
 } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
+import { ExamHistoryDialog } from "@/components/exam-history-dialog";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { usePlugins } from "@/components/plugins";
 import { stashOpeningPrompt } from "@/components/opening-prompt";
+import { readStoredFolderScope } from "@/components/graph-folder-filter";
 import type { ChatListItem } from "@/src/core";
 import { cn } from "@/lib/utils";
 
@@ -49,10 +52,14 @@ function stripMarks(snippet: string): string {
 	return snippet.replace(/<\/?mark>/g, "").replace(/\s+/g, " ").trim();
 }
 
+function foldPaletteText(s: string): string {
+	return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[şș]/gi, "s").replace(/[ţț]/gi, "t").toLowerCase();
+}
+
 function fuzzyMatch(text: string, query: string): boolean {
-	const q = query.trim().toLowerCase();
+	const q = foldPaletteText(query).trim();
 	if (!q) return true;
-	const hay = text.toLowerCase();
+	const hay = foldPaletteText(text);
 	if (hay.includes(q)) return true;
 	let i = 0;
 	for (const ch of hay) {
@@ -95,6 +102,7 @@ export function CommandPalette() {
 	const listRef = useRef<HTMLDivElement | null>(null);
 
 	const [open, setOpen] = useState(false);
+	const [examHistoryOpen, setExamHistoryOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	const [activeIndex, setActiveIndex] = useState(0);
 	const [chats, setChats] = useState<ChatListItem[]>([]);
@@ -355,10 +363,14 @@ export function CommandPalette() {
 				icon: <ListChecksIcon className="size-3.5 shrink-0 text-muted-foreground" />,
 				run: () => {
 					close();
+					const activeScope = readStoredFolderScope();
 					void fetch("/api/practice/daily-queue", {
 						method: "POST",
 						headers: { "content-type": "application/json" },
-						body: JSON.stringify({ limit: 8 }),
+						body: JSON.stringify({
+							limit: 8,
+							...(activeScope.folderIds.length > 0 ? { folderIds: activeScope.folderIds, folderLabel: activeScope.label ?? undefined } : {}),
+						}),
 					})
 						.then((res) => (res.ok ? (res.json() as Promise<{ id?: string; resumed?: boolean }>) : null))
 						.then((data) => {
@@ -371,10 +383,21 @@ export function CommandPalette() {
 				},
 			},
 			{
+				id: "action:exam-history",
+				group: "Actions",
+				title: "Exam simulation history",
+				subtitle: "Review graded mock exam scores, trends, and recurring point leaks",
+				icon: <ClipboardCheckIcon className="size-3.5 shrink-0 text-muted-foreground" />,
+				run: () => {
+					close();
+					setExamHistoryOpen(true);
+				},
+			},
+			{
 				id: "action:export-backup",
 				group: "Actions",
-				title: "Export full backup (.zip)",
-				subtitle: "Download chats, knowledge graph, and flashcards backup bundle",
+				title: "Export full backup (.json)",
+				subtitle: "Download chats, knowledge graph, flashcards, and exam history",
 				icon: <ArchiveIcon className="size-3.5 shrink-0 text-muted-foreground" />,
 				run: () => {
 					close();
@@ -417,6 +440,17 @@ export function CommandPalette() {
 				run: () => {
 					close();
 					window.dispatchEvent(new CustomEvent("lh:focus-timer-start", { detail: { minutes: 45 } }));
+				},
+			},
+			{
+				id: "action:focus-180",
+				group: "Actions",
+				title: "Start exam timer · 180 min (3h)",
+				subtitle: "Full timed written exam simulation (Bac / Simulare)",
+				icon: <TimerIcon className="size-3.5 shrink-0 text-muted-foreground" />,
+				run: () => {
+					close();
+					window.dispatchEvent(new CustomEvent("lh:focus-timer-start", { detail: { minutes: 180 } }));
 				},
 			},
 			{
@@ -488,6 +522,7 @@ export function CommandPalette() {
 	}, [items]);
 
 	return (
+		<>
 		<HostDialog
 			open={open}
 			onClose={() => {
@@ -587,5 +622,7 @@ export function CommandPalette() {
 				)}
 			</div>
 		</HostDialog>
+		<ExamHistoryDialog open={examHistoryOpen} onClose={() => setExamHistoryOpen(false)} />
+		</>
 	);
 }

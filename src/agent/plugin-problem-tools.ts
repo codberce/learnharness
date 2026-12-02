@@ -34,6 +34,16 @@ export function pluginProblemTools(contributions: readonly NativePluginProblemCo
         if (signal?.aborted || contribution.signal.aborted) throw new Error("Operation aborted");
         const accepted = validatePluginProblemInput(definition, { chatId, input });
         if (!accepted.ok) return invalidInputResult(definition.tool.toolName, accepted.problems);
+        if (definition.verifyProblem) {
+          const combined = signal ? AbortSignal.any([signal, contribution.signal]) : contribution.signal;
+          const verifyProblems = await definition.verifyProblem(
+            Object.freeze({ chatId, contractVersion: definition.contractVersion, input: accepted.value, signal: combined }),
+          );
+          if (combined.aborted) throw new Error("Operation aborted");
+          if (Array.isArray(verifyProblems) && verifyProblems.length > 0) {
+            return invalidInputResult(definition.tool.toolName, verifyProblems);
+          }
+        }
         const pluginProblem: PluginProblemSnapshot = freezePluginQuestionValue({
           protocolVersion: 1, problemId: randomUUID(), pluginId, typeId: definition.id, label: definition.label,
           contractVersion: definition.contractVersion, input: accepted.value,

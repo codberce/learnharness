@@ -46,6 +46,8 @@ Use these lenses to discover worthwhile retrieval situations, not as a checklist
 
 A “why” question is appropriate when it retrieves a supported explanatory relationship. It is not appropriate when answering requires constructing a multi-step argument. A concrete situation may cue a known fact without becoming a novel problem-solving exercise.
 
+For verbatim literary quotes, exact dates, strict formulas, or concise definitions, cloze deletion syntax (\`{{c1::missing text}}\` or \`{{c1::missing text::hint}}\`) may be used in the question with the target text in the answer.
+
 PROPERTIES OF A GOOD CARD
 
 Focused:

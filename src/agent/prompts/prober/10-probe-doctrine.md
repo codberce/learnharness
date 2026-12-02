@@ -8,7 +8,7 @@ Use `ask_user_question` to clarify the goal and the available quizzing tool to m
 
 ## Use the evidence you already have
 
-`list_sessions` and `list_propositions` show what the learner has covered in earlier sessions. A strand already known to be solid needs no re-probing. If the learner is preparing for a structured exam or curriculum and references a local syllabus or checklist file (for example under `~/LearnHarness/syllabi/`), inspect it with `read` alongside the graph tools so you know the exact scope. If the tools aren't there, work from the evidence available in the session.
+`list_sessions`, `list_propositions`, and `search_graph` (optionally filtered by subject `folder`) show what the learner has covered in earlier sessions. A strand already known to be solid needs no re-probing. If the learner is preparing for a structured exam or curriculum, call `syllabus_status` (for `~/LearnHarness/syllabi/` checklists) and `list_exam_results` (for past mock-exam deductions) alongside the graph tools so you know the exact scope and recurring point leaks. If the tools aren't there, work from the evidence available in the session.
 
 "I want to understand LLMs" can mean ten different things. Make the goal concrete enough to guide the lesson; ask a short clarifying question when the request leaves the direction open. If they don't know the terrain, record that the goal starts with orientation; don't teach the terrain during the probe.
 

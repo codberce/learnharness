@@ -16,6 +16,7 @@ export * from "./source-deletion.ts";
 export { NotesImportError } from "../agent/subagents/extraction.ts";
 export { convertPdf } from "../agent/subagents/pdf-ops.ts";
 export { joinPages } from "../agent/subagents/pdf-markdown.ts";
+export { ocrImageOnlyPdfPages, MAX_PDF_OCR_PAGES, type PdfOcrResult, type PdfPageOcrFn } from "./pdf-ocr.ts";
 export * from "./commit-positions.ts";
 export * from "./jobs.ts";
 export { prepareSubmissionImages, prepareSubmissionImageChannels } from "./submission-images.ts";
@@ -84,4 +85,5 @@ export {
 	transcribeWithGeminiBridge,
 } from "./gemini-dictation.ts";
 export { getEpistemicSnapshot, readFlashcardSchedules, creditFlashcardsFromPractice, mintFlashcardCue } from "./epistemic-state.ts";
+export { readExamAttempts, appendExamAttempt, examsLedgerPath } from "../store/exam-log.ts";
 export { saveUploadedAttachment, MAX_UPLOADED_ATTACHMENT_BYTES } from "./attachments.ts";

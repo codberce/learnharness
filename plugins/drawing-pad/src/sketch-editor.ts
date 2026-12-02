@@ -1,4 +1,5 @@
 import type {
+  PluginFrontendContext,
   PluginProblemEditorHandle,
   PluginProblemEditorProps,
   PluginQuestionAnswerState,
@@ -76,7 +77,7 @@ function mountInlineSketch(
   const penBtn = mkBtn("Pen", () => { tool = "pen"; syncBtns(); });
   const eraserBtn = mkBtn("Eraser", () => { tool = "eraser"; syncBtns(); });
   const undoBtn = mkBtn("Undo", () => { if (!strokes.length || !active) return; strokes = strokes.slice(0, -1); repaint(); publish(); });
-  const clearBtn = mkBtn("Clear", () => { if (!strokes.length || !active) return; strokes = []; repaint(); publish(); });
+  const clearBtn = mkBtn("Clear", () => { if (!active || (!strokes.length && !restoredBackdrop)) return; strokes = []; restoredBackdrop = null; repaint(); publish(); });
   bar.append(penBtn, eraserBtn, undoBtn, clearBtn);
 
   let ocrBtn: HTMLButtonElement | null = null;
@@ -94,9 +95,21 @@ function mountInlineSketch(
   notesInput.type = "text";
   notesInput.className = "lh-sketch-notes";
   notesInput.placeholder = "Optional caption or LaTeX notes (not required to submit)";
+  let restoredBackdrop: HTMLImageElement | null = null;
   if (props.initialValue.status !== "empty" && props.initialValue.value && typeof props.initialValue.value === "object") {
     const v = props.initialValue.value as Partial<SketchAnswerValue>;
     if (typeof v.notes === "string") notesInput.value = v.notes;
+    if (typeof v.imageDataUrl === "string" && v.imageDataUrl.startsWith("data:image/")) {
+      const img = new Image();
+      img.onload = () => {
+        if (!disposed) {
+          restoredBackdrop = img;
+          repaint();
+          syncBtns();
+        }
+      };
+      img.src = v.imageDataUrl;
+    }
   }
 
   const isDarkTheme = () => {
@@ -104,31 +117,50 @@ function mountInlineSketch(
     return html.classList.contains("dark") || !html.classList.contains("light");
   };
 
+  // Dedicated offscreen ink layer so the Eraser uses `destination-out` on learner ink
+  // without ever wiping out the underlying coordinate axes or grid guide lines.
+  const inkCanvas = doc.createElement("canvas");
+  inkCanvas.width = canvas.width;
+  inkCanvas.height = canvas.height;
+
   const repaint = () => {
     const ctx2d = canvas.getContext("2d");
     if (!ctx2d) return;
     const dark = isDarkTheme();
     drawGuide(ctx2d, canvas.width, canvas.height, props.payload.backgroundGrid ?? "none", dark);
+    const inkCtx = inkCanvas.getContext("2d");
+    if (!inkCtx) {
+      if (restoredBackdrop) ctx2d.drawImage(restoredBackdrop, 0, 0, canvas.width, canvas.height);
+      return;
+    }
+    inkCtx.globalCompositeOperation = "source-over";
+    inkCtx.clearRect(0, 0, inkCanvas.width, inkCanvas.height);
+    if (restoredBackdrop) {
+      inkCtx.drawImage(restoredBackdrop, 0, 0, inkCanvas.width, inkCanvas.height);
+    }
     for (const s of [...strokes, ...(activeStroke ? [activeStroke] : [])]) {
       if (!s.points.length) continue;
-      ctx2d.strokeStyle = s.tool === "eraser" ? (dark ? "#141414" : "#ffffff") : (dark ? "#f5f5f5" : "#111111");
-      ctx2d.lineWidth = s.tool === "eraser" ? 16 : 2.5;
-      ctx2d.lineCap = "round";
-      ctx2d.lineJoin = "round";
-      ctx2d.beginPath();
-      ctx2d.moveTo(s.points[0]!.x, s.points[0]!.y);
-      for (let i = 1; i < s.points.length; i++) ctx2d.lineTo(s.points[i]!.x, s.points[i]!.y);
-      if (s.points.length === 1) ctx2d.lineTo(s.points[0]!.x + 0.1, s.points[0]!.y + 0.1);
-      ctx2d.stroke();
+      inkCtx.globalCompositeOperation = s.tool === "eraser" ? "destination-out" : "source-over";
+      inkCtx.strokeStyle = s.tool === "eraser" ? "rgba(0,0,0,1)" : (dark ? "#f5f5f5" : "#111111");
+      inkCtx.lineWidth = s.tool === "eraser" ? 16 : 2.5;
+      inkCtx.lineCap = "round";
+      inkCtx.lineJoin = "round";
+      inkCtx.beginPath();
+      inkCtx.moveTo(s.points[0]!.x, s.points[0]!.y);
+      for (let i = 1; i < s.points.length; i++) inkCtx.lineTo(s.points[i]!.x, s.points[i]!.y);
+      if (s.points.length === 1) inkCtx.lineTo(s.points[0]!.x + 0.1, s.points[0]!.y + 0.1);
+      inkCtx.stroke();
     }
+    inkCtx.globalCompositeOperation = "source-over";
+    ctx2d.drawImage(inkCanvas, 0, 0);
   };
 
   const syncBtns = () => {
     penBtn.dataset.active = String(tool === "pen");
     eraserBtn.dataset.active = String(tool === "eraser");
-    const hasInk = strokes.some((s) => s.tool === "pen" && s.points.length > 0);
+    const hasInk = Boolean(restoredBackdrop) || strokes.some((s) => s.tool === "pen" && s.points.length > 0);
     undoBtn.disabled = !active || !strokes.length;
-    clearBtn.disabled = !active || !strokes.length;
+    clearBtn.disabled = !active || (!strokes.length && !restoredBackdrop);
     if (ocrBtn) ocrBtn.disabled = !active || !hasInk;
     notesInput.disabled = !active;
   };
@@ -136,7 +168,7 @@ function mountInlineSketch(
   const publish = () => {
     if (disposed || props.signal.aborted) return;
     syncBtns();
-    const hasInk = strokes.some((s) => s.tool === "pen" && s.points.length > 0);
+    const hasInk = Boolean(restoredBackdrop) || strokes.some((s) => s.tool === "pen" && s.points.length > 0);
     if (!hasInk) {
       props.onChange({ status: "empty" });
       return;
@@ -217,9 +249,17 @@ function mountInlineSketch(
   repaint();
   syncBtns();
 
+  let themeObserver: MutationObserver | null = null;
+  if (typeof MutationObserver !== "undefined") {
+    themeObserver = new MutationObserver(() => { if (!disposed) repaint(); });
+    themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
+  }
+
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    themeObserver?.disconnect();
+    themeObserver = null;
     root.remove();
   };
   props.signal.addEventListener("abort", dispose, { once: true });
@@ -269,12 +309,48 @@ export function mountSketchSubmissionEditor(
   };
 }
 
+export interface SketchAnsweredOptions {
+  ui?: Pick<PluginFrontendContext["ui"], "mountMarkdown">;
+  question?: string;
+  modelSolution?: string;
+  footerContainer?: HTMLElement;
+}
+
 export function mountSketchAnswered(
   container: HTMLElement,
   value: SketchAnswerValue,
   signal: AbortSignal,
+  options?: SketchAnsweredOptions,
 ): () => void {
+  if (signal.aborted) return () => {};
   const doc = container.ownerDocument;
+  const cleanups: Array<() => void> = [];
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    signal.removeEventListener("abort", dispose);
+    for (let i = cleanups.length - 1; i >= 0; i--) {
+      try { cleanups[i]!(); } catch {}
+    }
+    cleanups.length = 0;
+  };
+  signal.addEventListener("abort", dispose, { once: true });
+
+  const ui = options?.ui;
+  if (options?.question && /\S/.test(options.question)) {
+    const promptEl = doc.createElement("div");
+    promptEl.className = "lh-sketch-prompt";
+    container.append(promptEl);
+    if (ui) {
+      const md = ui.mountMarkdown(promptEl, { text: options.question }, { signal });
+      cleanups.push(() => { md.dispose(); promptEl.remove(); });
+    } else {
+      promptEl.textContent = options.question;
+      cleanups.push(() => promptEl.remove());
+    }
+  }
+
   const wrap = doc.createElement("div");
   wrap.className = "lh-sketch-answered";
   const img = doc.createElement("img");
@@ -289,7 +365,26 @@ export function mountSketchAnswered(
     wrap.append(caption);
   }
   container.append(wrap);
-  const dispose = () => wrap.remove();
-  signal.addEventListener("abort", dispose, { once: true });
+  cleanups.push(() => wrap.remove());
+
+  if (options?.modelSolution && /\S/.test(options.modelSolution)) {
+    const target = options.footerContainer ?? container;
+    const details = doc.createElement("details");
+    details.className = "lh-sketch-solution";
+    const summary = doc.createElement("summary");
+    summary.textContent = "Model solution";
+    const body = doc.createElement("div");
+    body.className = "lh-sketch-solution-body";
+    details.append(summary, body);
+    target.append(details);
+    if (ui) {
+      const md = ui.mountMarkdown(body, { text: options.modelSolution }, { signal });
+      cleanups.push(() => { md.dispose(); details.remove(); });
+    } else {
+      body.textContent = options.modelSolution;
+      cleanups.push(() => details.remove());
+    }
+  }
+
   return dispose;
 }

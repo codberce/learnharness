@@ -20,7 +20,7 @@
  * healthy. The dock's chips + graph refetch track progress live through
  * /api/graph/status, as with session runs.
  */
-import { convertPdf, extraction, joinPages, NotesImportError, sourceDirectory } from "@/src/server";
+import { convertPdf, extraction, joinPages, NotesImportError, ocrImageOnlyPdfPages, sourceDirectory } from "@/src/server";
 import { IMPORT_EXTENSIONS, MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES, UNSUPPORTED_TYPE_MESSAGE, validNotesPath } from "@/lib/notes-import-limits.ts";
 import { FormBodyLimitError, readBoundedFormData } from "@/lib/bounded-form-data.ts";
 import {
@@ -58,25 +58,36 @@ const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // "%PDF-"
 type NotesFile = { kind: "notes"; text: string; notice?: string } | { kind: "refused"; error: string };
 
 /** A PDF becomes page-marked Markdown; any other accepted file is read as text. */
-async function readNotesFile(file: File): Promise<NotesFile> {
+async function readNotesFile(file: File, signal?: AbortSignal): Promise<NotesFile> {
 	if (!IMPORT_EXTENSIONS.test(file.name)) return { kind: "refused", error: UNSUPPORTED_TYPE_MESSAGE };
 	const bytes = new Uint8Array(await file.arrayBuffer());
 	if (!PDF_MAGIC.every((byte, i) => bytes[i] === byte)) {
 		if (bytes.subarray(0, 8192).includes(0)) return { kind: "refused", error: "This file isn't plain text." };
 		return { kind: "notes", text: new TextDecoder().decode(bytes) };
 	}
-	const pdf = await convertPdf(bytes, MAX_PDF_PAGES);
+	const pdf = await convertPdf(bytes, MAX_PDF_PAGES, { signal });
 	switch (pdf.kind) {
 		case "unreadable":
 			return { kind: "refused", error: "Could not open this PDF." };
 		case "too-long":
 			return { kind: "refused", error: "Too long. Max 1,000 pages." };
 		case "converted": {
-			const text = joinPages(pdf.pages);
-			if (!text) return { kind: "refused", error: "OCR not supported yet." };
-			const skipped = pdf.pages.filter((page) => page.kind === "image-only").length;
-			const omission = skipped > 0 ? ` Skipped ${skipped} image-only ${skipped === 1 ? "page" : "pages"}; OCR is not supported.` : "";
-			return { kind: "notes", text, notice: `Scanned pages may have errors.${omission}` };
+			const hasImageOnly = pdf.pages.some((page) => page.kind === "image-only");
+			const ocr = hasImageOnly
+				? await ocrImageOnlyPdfPages(bytes, pdf.pages, { signal })
+				: { pages: pdf.pages, ocrCount: 0, remainingImageOnly: 0, available: false };
+			const text = joinPages(ocr.pages);
+			if (!text) return { kind: "refused", error: "Scanned PDF requires Vision OCR — configure a vision-capable PDF Reader model in Settings." };
+			const skipped = ocr.remainingImageOnly;
+			const ocrNote = ocr.ocrCount > 0 ? ` Transcribed ${ocr.ocrCount} scanned ${ocr.ocrCount === 1 ? "page" : "pages"} with Vision OCR.` : "";
+			const omission = skipped > 0
+				? (ocr.available
+					? (ocr.capReached && !(ocr.failedCount && ocr.failedCount > 0)
+						? ` Skipped ${skipped} remaining image-only ${skipped === 1 ? "page" : "pages"} (OCR page cap reached).`
+						: ` Skipped ${skipped} image-only ${skipped === 1 ? "page" : "pages"} (Vision OCR could not transcribe ${ocr.failedCount ? `${ocr.failedCount} failed` : "them"}${ocr.capReached ? "; OCR page cap also reached" : ""}).`)
+					: ` Skipped ${skipped} image-only ${skipped === 1 ? "page" : "pages"}; configure a vision-capable PDF Reader model in Settings to enable Vision OCR.`)
+				: "";
+			return { kind: "notes", text, notice: `Scanned pages may have errors.${ocrNote}${omission}` };
 		}
 	}
 }
@@ -117,7 +128,7 @@ export async function POST(request: Request) {
 			if (!next) return;
 			const { file, requestIndex, filePath } = next;
 			try {
-				const notes = await readNotesFile(file);
+				const notes = await readNotesFile(file, request.signal);
 				if (notes.kind === "refused") {
 					results.push({ filePath, requestIndex, outcome: "failed", ok: false, error: notes.error });
 					continue;

@@ -10,7 +10,8 @@ import { supportsSyntaxDiagnostics, syntaxDiagnosticsExtension } from "./diagnos
 
 import type { CodingTestResult, CodingTests } from "./test-result.ts";
 
-export type DryRunFn = (answer: string, tests: CodingTests) => Promise<CodingTestResult>;
+export type DryRunFn = (answer: string, tests: CodingTests, runId?: string) => Promise<CodingTestResult>;
+export type CancelDryRunFn = (runId: string) => Promise<void>;
 
 export function findLanguage(name: string): LanguageDescription | null {
   return LanguageDescription.matchLanguageName(languages, name.trim(), false);
@@ -113,7 +114,7 @@ type CodeEditorProps = Pick<PluginQuestionEditorProps, "answer" | "active" | "si
   readonly input: { payload: Pick<CodingPayload, "language" | "starterCode"> & { tests?: CodingTests } };
 };
 
-function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRun?: DryRunFn): PluginQuestionEditorHandle {
+function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRun?: DryRunFn, onCancelDryRun?: CancelDryRunFn): PluginQuestionEditorHandle {
   let disposed = false;
   let active = props.active;
   const initialCode = props.answer.status === "empty" ? normalizeLineEndings(props.input.payload.starterCode ?? "") : codeFromAnswer(props.answer);
@@ -129,6 +130,7 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRu
   let runnerBar: HTMLDivElement | null = null;
   let inspectPanel: HTMLPreElement | null = null;
   let outputPanel: HTMLDivElement | null = null;
+  let activeRunId: string | null = null;
   if (tests && onDryRun) {
     const isSandboxed = tests.program === "js-sandbox";
     let nativeApproved = isSandboxed;
@@ -138,6 +140,11 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRu
     runBtn.type = "button";
     runBtn.className = "lh-coding-runner-btn lh-coding-runner-btn--primary";
     runBtn.textContent = isSandboxed ? "Run tests (sandboxed)" : "Run tests";
+    const cancelBtn = doc.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "lh-coding-runner-btn";
+    cancelBtn.textContent = "Cancel";
+    cancelBtn.hidden = true;
     const inspectBtn = doc.createElement("button");
     inspectBtn.type = "button";
     inspectBtn.className = "lh-coding-runner-btn";
@@ -145,7 +152,7 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRu
     const cmdBadge = doc.createElement("span");
     cmdBadge.className = "lh-coding-runner-cmd";
     cmdBadge.textContent = isSandboxed ? "Sandboxed JS VM (isolated)" : `${tests.program} ${tests.args.join(" ")}`.trim();
-    runnerBar.append(runBtn, inspectBtn, cmdBadge);
+    runnerBar.append(runBtn, cancelBtn, inspectBtn, cmdBadge);
 
     inspectPanel = doc.createElement("pre");
     inspectPanel.className = "lh-coding-runner-inspect";
@@ -156,10 +163,24 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRu
     outputPanel.className = "lh-coding-runner-output";
     outputPanel.hidden = true;
 
+    cancelBtn.addEventListener("click", () => {
+      if (!activeRunId || !onCancelDryRun) return;
+      cancelBtn.disabled = true;
+      void onCancelDryRun(activeRunId);
+    });
+
     const executeDryRun = async () => {
       if (disposed || !active || !outputPanel) return;
+      const runId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `run-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      activeRunId = runId;
       runBtn.disabled = true;
       runBtn.textContent = "Running…";
+      if (onCancelDryRun && !isSandboxed) {
+        cancelBtn.hidden = false;
+        cancelBtn.disabled = false;
+      }
       outputPanel.hidden = false;
       outputPanel.innerHTML = "";
       const runningNote = doc.createElement("div");
@@ -167,7 +188,7 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRu
       runningNote.textContent = isSandboxed ? "Running in isolated JS sandbox…" : `Running ${tests.program}…`;
       outputPanel.append(runningNote);
       try {
-        const res = await onDryRun(editor.view.state.doc.toString(), tests);
+        const res = await onDryRun(editor.view.state.doc.toString(), tests, runId);
         if (disposed) return;
         outputPanel.innerHTML = "";
         const header = doc.createElement("div");
@@ -196,11 +217,15 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRu
           outputPanel.innerHTML = "";
           const errEl = doc.createElement("div");
           errEl.className = "lh-coding-runner-status lh-coding-runner-status--error";
-          errEl.textContent = err instanceof Error ? err.message : String(err);
+          const msg = err instanceof Error ? err.message : String(err);
+          errEl.textContent = /aborted/i.test(msg) ? "Dry run cancelled." : msg;
           outputPanel.append(errEl);
         }
       } finally {
+        if (activeRunId === runId) activeRunId = null;
         if (!disposed) {
+          cancelBtn.hidden = true;
+          cancelBtn.disabled = false;
           runBtn.disabled = !active;
           runBtn.textContent = isSandboxed ? "Run tests (sandboxed)" : "Run tests";
         }
@@ -255,6 +280,11 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRu
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    if (activeRunId && onCancelDryRun) {
+      const id = activeRunId;
+      activeRunId = null;
+      void onCancelDryRun(id);
+    }
     props.signal.removeEventListener("abort", dispose);
     runnerBar?.remove();
     inspectPanel?.remove();
@@ -272,7 +302,7 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRu
       active = next.active;
       editor.update(codeFromAnswer(next.answer), active);
       const btn = runnerBar?.querySelector<HTMLButtonElement>(".lh-coding-runner-btn--primary");
-      if (btn) btn.disabled = !active;
+      if (btn) btn.disabled = !active || activeRunId !== null;
     },
     focus() { if (!disposed && active) editor.view.focus(); },
     handleKeyDown(key) {
@@ -285,16 +315,16 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps, onDryRu
   };
 }
 
-export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionEditorProps<CodingQuestionPayload>, onDryRun?: DryRunFn): PluginQuestionEditorHandle {
-  return mountCodeEditor(container, props, onDryRun);
+export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionEditorProps<CodingQuestionPayload>, onDryRun?: DryRunFn, onCancelDryRun?: CancelDryRunFn): PluginQuestionEditorHandle {
+  return mountCodeEditor(container, props, onDryRun, onCancelDryRun);
 }
 
 /** Adapt only the public controlled-state vocabulary; no fabricated question identity. */
-export function mountSubmissionEditor(container: HTMLElement, props: PluginProblemEditorProps<CodingPayload>, onDryRun?: DryRunFn): PluginProblemEditorHandle {
+export function mountSubmissionEditor(container: HTMLElement, props: PluginProblemEditorProps<CodingPayload>, onDryRun?: DryRunFn, onCancelDryRun?: CancelDryRunFn): PluginProblemEditorHandle {
   const handle = mountCodeEditor(container, {
     input: props.input, signal: props.signal, active: props.active,
     answer: props.submission, onChange: props.onChange,
-  }, onDryRun);
+  }, onDryRun, onCancelDryRun);
   return {
     ...handle,
     update(next) { handle.update({ answer: next.submission, active: next.active }); },

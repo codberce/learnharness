@@ -4,6 +4,8 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import { getGraph, graphSessionIndex, graphSessionPropositions } from "../../core/graph.ts";
 import type { ChatStore, GraphStore } from "../../core/ports.ts";
+import { folderPathForSource, type SourceOrganization } from "../../core/source-organization.ts";
+import { foldDiacritics } from "../../core/epistemic-state.ts";
 import { createPropositionCandidateSearch, propositionCandidateBatch, type CandidateBatch, type CandidateProposition, type CandidateRequest } from "../../core/proposition-candidates.ts";
 
 /**
@@ -37,6 +39,8 @@ export interface GraphToolContext {
 		lapses: number;
 		practiceAttempts: number;
 	} | undefined;
+	/** Optional folder organization reader so sessions and graph searches expose subject folders. */
+	sourceOrganization?: () => SourceOrganization;
 }
 
 const listSessionsInput = Type.Object({});
@@ -50,6 +54,7 @@ const listPropositionsInput = Type.Object({
 
 const searchGraphInput = Type.Object({
 	query: Type.String({ minLength: 1, description: "Natural-language or mathematical query to search propositions across the knowledge graph." }),
+	folder: Type.Optional(Type.String({ minLength: 1, description: "Optional subject or folder name filter (case- and diacritic-insensitive substring match against folder path, e.g. 'Matematică' or 'Română')." })),
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: "Maximum matching propositions to return (default 8)." })),
 });
 
@@ -72,16 +77,30 @@ export function graphQueryTools(ctx: GraphToolContext): Record<string, AgentTool
 				"Search the learner's persistent knowledge graph for propositions matching a concept, formula, or phrase. " +
 				"Returns proposition IDs, names, full statements, and derived retention/epistemic state when available.",
 			parameters: searchGraphInput,
-			execute: serverExecute("search_graph", searchGraphInput, async ({ query, limit }): Promise<string> => {
+			execute: serverExecute("search_graph", searchGraphInput, async ({ query, folder, limit }): Promise<string> => {
 				const graph = getGraph(ctx.graphStore);
 				if (graph.nodes.length === 0) return "The knowledge graph is empty.";
-				const search = createPropositionCandidateSearch(graph.nodes);
+				let pool = graph.nodes;
+				const org = ctx.sourceOrganization?.();
+				if (folder && org) {
+					const needle = foldDiacritics(folder.trim());
+					pool = graph.nodes.filter((node) =>
+						node.provenance.some((p) => {
+							const fp = folderPathForSource(org, p.chatId);
+							return fp !== null && foldDiacritics(fp).includes(needle);
+						}),
+					);
+					if (pool.length === 0) return `No propositions found in folder matching "${folder}".`;
+				}
+				const search = createPropositionCandidateSearch(pool);
 				const hits = search({ id: "_query", name: query, statement: query, aliases: [] }).slice(0, limit ?? 8);
-				if (hits.length === 0) return `No propositions matched "${query}".`;
+				if (hits.length === 0) return `No propositions matched "${query}"${folder ? ` in folder "${folder}"` : ""}.`;
 				const lines = hits.map(({ node }) => {
 					const ep = ctx.epistemicOf?.(node.id);
+					const fp = org ? node.provenance.map((p) => folderPathForSource(org, p.chatId)).find(Boolean) : null;
+					const folderTag = fp ? ` {${fp}}` : "";
 					const tag = ep ? ` [${ep.status}, R=${Math.round(ep.retrievability * 100)}%, dependents=${ep.downstreamCount}]` : "";
-					return `- [${node.id}] ${node.name}${tag}: ${node.statement}`;
+					return `- [${node.id}] ${node.name}${folderTag}${tag}: ${node.statement}`;
 				});
 				return `${hits.length} matching proposition(s):\n${lines.join("\n")}`;
 			}),
@@ -250,10 +269,13 @@ export function proberGraphTools(ctx: GraphToolContext): Record<string, AgentToo
 			execute: serverExecute("list_sessions", listSessionsInput, async (): Promise<string> => {
 				const sessions = graphSessionIndex(deps);
 				if (sessions.length === 0) return "The knowledge graph is empty — no session has contributed propositions yet.";
-				const lines = sessions.map((s, i) =>
-					`${i + 1}. ${s.name} (${s.kind}, ${s.propositions} proposition${s.propositions === 1 ? "" : "s"}, ` +
-					`born ${s.createdAt ?? "unknown date"}${s.updatedAt ? `, last active ${s.updatedAt}` : ""}) — id: ${s.id}`,
-				);
+				const org = ctx.sourceOrganization?.();
+				const lines = sessions.map((s, i) => {
+					const fp = org ? folderPathForSource(org, s.id) : null;
+					const folderPart = fp ? ` [${fp}]` : "";
+					return `${i + 1}. ${s.name}${folderPart} (${s.kind}, ${s.propositions} proposition${s.propositions === 1 ? "" : "s"}, ` +
+						`born ${s.createdAt ?? "unknown date"}${s.updatedAt ? `, last active ${s.updatedAt}` : ""}) — id: ${s.id}`;
+				});
 				return `${sessions.length} session(s) in the knowledge graph, most recent first:\n${lines.join("\n")}`;
 			}),
 		},

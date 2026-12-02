@@ -57,5 +57,9 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	search_graph: ToolCallCard,
 	inspect_nodes: ToolCallCard,
 	trace_prerequisites: ToolCallCard,
+	syllabus_status: ToolCallCard,
+	syllabus_update: ToolCallCard,
+	record_exam_result: ToolCallCard,
+	list_exam_results: ToolCallCard,
 	derivation_exercise: DerivationArtifactCard,
 };

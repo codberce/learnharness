@@ -1,7 +1,7 @@
 import { mountLibraryTree } from './library-tree.js';
 import { createReviewController } from './review.js';
 import { mountDashboard } from './dashboard.js';
-import { buildPracticeCards } from './practice-queue.js';
+import { buildPracticeCards, formatPracticeCue } from './practice-queue.js';
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -41,9 +41,32 @@ export function activate(ctx) {
   }
   let snapshot = null, refreshing = null, refreshAgain = false;
   const observers = new Set(), registrations = [];
-  const publish = value => {
+  const CACHED_STATE_KEY = 'lh:flashcards-last-state.v1';
+  const readCachedState = () => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem(CACHED_STATE_KEY) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && Array.isArray(parsed.decks) && Array.isArray(parsed.propositions) ? parsed : null;
+    } catch { return null; }
+  };
+  const writeCachedState = value => {
+    try {
+      if (typeof window !== 'undefined' && value && Array.isArray(value.decks)) {
+        window.localStorage.setItem(CACHED_STATE_KEY, JSON.stringify(value));
+      }
+    } catch {}
+  };
+  const isNetworkFailure = err => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+    const msg = message(err).toLowerCase();
+    return msg.includes('failed to fetch') || msg.includes('network') || msg.includes('load failed') || msg.includes('offline');
+  };
+  const publish = (value, opts = {}) => {
     if (!value || ctx.signal.aborted || (snapshot && value.revision < snapshot.revision)) return;
-    snapshot = value; for (const observer of observers) observer(value);
+    snapshot = value;
+    if (!opts.fromCache) writeCachedState(value);
+    for (const observer of observers) observer(value);
   };
   const report = error => { for (const observer of observers) observer(null, message(error)); };
   const refresh = () => {
@@ -53,7 +76,18 @@ export function activate(ctx) {
       do {
         refreshAgain = false;
         try { const state = await ctx.call('get-state'); if (observers.size) publish(state); }
-        catch (error) { if (observers.size) report(error); }
+        catch (error) {
+          if (observers.size) {
+            if (!snapshot && isNetworkFailure(error)) {
+              const cached = readCachedState();
+              if (cached) {
+                publish(cached, { fromCache: true });
+                continue;
+              }
+            }
+            report(error);
+          }
+        }
       } while (refreshAgain && observers.size && !ctx.signal.aborted);
     })().finally(() => { refreshing = null; });
     return refreshing;
@@ -209,7 +243,8 @@ export function activate(ctx) {
         markdown(heading, proposition.name, ds);
         root.append(heading);
       }
-      markdown(card, cue.question, ds); markdown(answer, cue.answer, ds);
+      const formatted = formatPracticeCue(cue);
+      markdown(card, formatted.question, ds); markdown(answer, formatted.answer, ds);
       card.append(answer); root.append(card);
       if (!archive) {
         button(actions, 'Edit', () => { close(); editCue(proposition, cue, signal); }, ds);
@@ -236,11 +271,48 @@ export function activate(ctx) {
     dialog(deck ? 'Deck settings' : 'Create deck', signal, ({ root, actions, signal: ds, run, close }) => {
       const name = field(root, 'Deck name', deck?.name || ''), limit = deck ? field(root, 'New propositions per day', deck.newLimit, 'number') : null;
       if (limit) { limit.min = '0'; limit.step = '1'; }
+      const retention = deck ? field(root, 'Retention override (%, optional)', deck.retention ? Math.round(deck.retention * 100) : '', 'number') : null;
+      if (retention) { retention.min = '70'; retention.max = '99'; retention.step = '1'; retention.placeholder = 'Global default'; }
+      const maxInterval = deck ? field(root, 'Max interval (days, optional)', deck.maximumInterval ?? '', 'number') : null;
+      if (maxInterval) { maxInterval.min = '1'; maxInterval.max = '36500'; maxInterval.step = '1'; maxInterval.placeholder = 'Global default'; }
+      const examDate = deck ? field(root, 'Exam date (YYYY-MM-DD, optional)', deck.examDate ?? '', 'date') : null;
+      const csvError = el('p', 'fc-error');
+      csvError.setAttribute('role', 'alert');
+      const csvInput = el('input');
+      csvInput.type = 'file'; csvInput.accept = '.csv,.tsv,.txt'; csvInput.hidden = true;
+      csvInput.setAttribute('aria-label', 'Import CSV, TSV, or Anki text deck');
+      root.append(csvInput, csvError);
+      csvInput.addEventListener('change', async () => {
+        const file = csvInput.files?.[0]; csvInput.value = '';
+        if (!file || ds.aborted) return;
+        csvError.textContent = '';
+        try {
+          const text = await file.text();
+          const fallbackName = name.value.trim() || file.name.replace(/\.(csv|tsv|txt)$/i, '').trim() || 'Imported Deck';
+          const res = await ctx.call('import-delimited', deck ? { deckId: deck.id, text } : { deckName: fallbackName, text });
+          if (!ds.aborted) {
+            if (res?.state) publish(res.state);
+            close();
+          }
+        } catch (cause) {
+          if (!ds.aborted) csvError.textContent = message(cause);
+        }
+      }, { signal: ds });
       button(actions, deck ? 'Save' : 'Create', run(async () => {
         if (!name.value.trim()) throw new Error('Enter a deck name.');
-        const input = deck ? { id: deck.id, name: name.value, newLimit: Number(limit.value) } : { name: name.value };
+        const input = deck
+          ? {
+              id: deck.id,
+              name: name.value,
+              newLimit: Number(limit.value),
+              retention: retention.value.trim() ? Number(retention.value) / 100 : null,
+              maximumInterval: maxInterval.value.trim() ? Number(maxInterval.value) : null,
+              examDate: examDate.value.trim() || null,
+            }
+          : { name: name.value };
         if (await mutate(deck ? 'save-deck' : 'create-deck', input, ds)) close();
       }), ds, { variant: 'default' });
+      button(actions, 'Import CSV / TSV…', () => csvInput.click(), ds, { variant: 'outline', title: 'Import Q&A or Cloze cards directly (no LLM)' });
       if (deck) {
         const deletion = button(actions, 'Delete deck…', () => { close(); deleteContents({ deckIds: [deck.id] }, signal); }, ds, { variant: 'destructive' });
         observe(current => { if (!current) return; const blocked = !!activeBatch(current.batch); deletion.update({ disabled: blocked, title: blocked ? deletionBlocked : undefined }); }, ds);
@@ -318,14 +390,15 @@ export function activate(ctx) {
       mobileCardsScope = lifetime(signal);
       mobileDecks.replaceChildren();
       if (!state) return;
-      const q = (queryText || '').toLocaleLowerCase().trim();
+      const foldSearch = text => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[şș]/gi, 's').replace(/[ţț]/gi, 't').toLocaleLowerCase();
+      const q = foldSearch(queryText).trim();
       const liveById = new Map(state.propositions.filter(p => !p.archived).map(p => [p.id, p]));
       const decks = state.decks.filter(d => {
         if (!q) return true;
-        if (d.name.toLocaleLowerCase().includes(q)) return true;
+        if (foldSearch(d.name).includes(q)) return true;
         return d.propositionIds.some(id => {
           const p = liveById.get(id);
-          return p && [p.name, p.statement].some(t => String(t || '').toLocaleLowerCase().includes(q));
+          return p && [p.name, p.statement].some(t => foldSearch(t).includes(q));
         });
       });
       if (!decks.length) {
@@ -438,6 +511,7 @@ export function activate(ctx) {
       if (batch.error) button(controls, 'Retry saving', guarded(() => mutate('resume-results', {}, signal)), bs);
     }
     search.addEventListener('input', () => { if (snapshot) { tree.update(snapshot, search.value); renderMobileDecks(snapshot, search.value); } }, { signal });
+    let offlinePrefetched = false;
     observe((state, loadError) => {
       if (signal.aborted) return; if (loadError) { showError(loadError); return; }
       if (state.cleanupError) { cleanupMessage = state.cleanupError; showError(cleanupMessage); }
@@ -445,6 +519,10 @@ export function activate(ctx) {
       updateGenerationButtons(); renderBatch(state.batch); tree.update(state, search.value); renderMobileDecks(state, search.value);
       hasPracticeCards = state.propositions.some(p => !p.archived && p.cues.some(c => !c.deleted)); updateSelection();
       dashboard.update(state.statistics, state.summary, state.settings);
+      if (!offlinePrefetched && (state.summary?.due > 0 || state.decks?.length > 0)) {
+        offlinePrefetched = true;
+        void review.prefetch({});
+      }
     }, signal);
     return () => { view.abort(); mobileCardsScope.abort(); review.dispose(); tree.dispose(); dashboard.dispose(); root.remove(); };
   }
@@ -465,6 +543,22 @@ export function activate(ctx) {
       const row = (key, label, value, type, parse = value => value, extras = {}) => ({ key, label, value, type, ...extras, onChange: async value => { try { await save({ [key]: parse(value) }); } catch (cause) { showError(cause); throw cause; } } });
       return [
         row('retention', 'Desired retention (%)', settings.retention * 100, 'number', value => Number(value) / 100, { min: 70, max: 99, step: 1 }),
+        row('examDate', 'Target exam date (YYYY-MM-DD)', settings.examDate ?? '', 'text', value => String(value || '').trim() || null, { inputType: 'date', placeholder: 'Optional (e.g. 2027-06-22)' }),
+        row('maximumInterval', 'Maximum interval (days)', settings.maximumInterval != null ? String(settings.maximumInterval) : '', 'text', value => {
+          const trimmed = String(value ?? '').trim();
+          if (!trimmed) return null;
+          const n = Number(trimmed);
+          if (!Number.isInteger(n) || n < 1 || n > 36500) throw new Error('Enter a whole number of days between 1 and 36500, or leave blank for no cap.');
+          return n;
+        }, {
+          placeholder: '36500 (no cap)',
+          validate: value => {
+            const trimmed = String(value ?? '').trim();
+            if (!trimmed) return undefined;
+            const n = Number(trimmed);
+            return Number.isInteger(n) && n >= 1 && n <= 36500 ? undefined : 'Enter a whole number between 1 and 36500, or clear for no cap.';
+          },
+        }),
         row('learningSteps', 'Learning steps (minutes)', settings.learningSteps.map(value => `${value}m`).join(' '), 'text', parseSteps),
         row('relearningSteps', 'Relearning steps (minutes)', settings.relearningSteps.map(value => `${value}m`).join(' '), 'text', parseSteps),
         row('dayStart', 'Day starts at (hour)', settings.dayStart, 'number', Number, { min: 0, max: 23, step: 1 }),

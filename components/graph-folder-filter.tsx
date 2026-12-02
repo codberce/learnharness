@@ -18,6 +18,33 @@ import { cn } from "@/lib/utils";
  */
 
 const STORAGE_KEY = "lh.graph.folder-filter.v1";
+const SESSION_SCOPE_KEY = "lh:active-folder-scope";
+
+/** Read active folder scope across tabs: prefers sessionStorage (with label), falling back to persistent localStorage folder filter. */
+export function readStoredFolderScope(): { folderIds: string[]; label?: string | null } {
+	if (typeof window === "undefined") return { folderIds: [] };
+	try {
+		const raw = window.sessionStorage.getItem(SESSION_SCOPE_KEY);
+		if (raw) {
+			const parsed = JSON.parse(raw) as { folderIds?: unknown; label?: string | null };
+			if (Array.isArray(parsed?.folderIds)) {
+				const ids = parsed.folderIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0);
+				if (ids.length > 0) return { folderIds: ids, label: parsed.label ?? null };
+			}
+		}
+	} catch {}
+	try {
+		const raw = window.localStorage.getItem(STORAGE_KEY);
+		if (raw) {
+			const parsed: unknown = JSON.parse(raw);
+			if (Array.isArray(parsed)) {
+				const ids = parsed.filter((id): id is string => typeof id === "string" && id.trim().length > 0).sort();
+				if (ids.length > 0) return { folderIds: ids, label: null };
+			}
+		}
+	} catch {}
+	return { folderIds: [] };
+}
 
 export function useGraphFolderSelection(organization: SourceOrganization | undefined) {
 	const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());

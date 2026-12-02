@@ -1,6 +1,25 @@
-import { getGraph, listChats, readSettingsRecord, stores } from "@/src/server";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { PATHS } from "@/config";
+import { getGraph, listChats, readExamAttempts, readSettingsRecord, stores } from "@/src/server";
 
-/** Portable JSON bundle export of all non-secret learning data (sessions, graph, sources, settings). */
+function readFlashcardsSnapshot(): unknown | null {
+	const candidates = [
+		path.join(/* turbopackIgnore: true */ PATHS.data, "core-plugin-data", "flashcards", "flashcards.json"),
+		path.join(/* turbopackIgnore: true */ PATHS.data, "plugins", "flashcards", "data", "flashcards.json"),
+	];
+	for (const candidate of candidates) {
+		if (!fs.existsSync(candidate)) continue;
+		try {
+			return JSON.parse(fs.readFileSync(candidate, "utf-8"));
+		} catch {
+			return null;
+		}
+	}
+	return null;
+}
+
+/** Portable JSON bundle export of all non-secret learning data (sessions, graph, sources, settings, flashcards, exams). */
 export async function GET() {
 	const summaries = listChats();
 	const chats = summaries
@@ -10,6 +29,8 @@ export async function GET() {
 	const graph = getGraph(stores.graphStore);
 	const sources = stores.graphStore.readSources();
 	const settings = readSettingsRecord();
+	const flashcards = readFlashcardsSnapshot();
+	const exams = readExamAttempts();
 	const payload = {
 		exportedAt: new Date().toISOString(),
 		format: "learnharness-export-v1",
@@ -17,6 +38,8 @@ export async function GET() {
 		graph,
 		sources,
 		chats,
+		flashcards,
+		exams,
 	};
 	return new Response(JSON.stringify(payload, null, 2), {
 		status: 200,

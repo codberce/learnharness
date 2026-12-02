@@ -39,6 +39,42 @@ function lifetime(...parents) {
 }
 
 const PENDING_RATINGS_KEY = "lh:flashcards-pending-ratings.v1";
+const OFFLINE_QUEUE_KEY = "lh:flashcards-offline-queue.v1";
+function readOfflineQueue() {
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(item => item && typeof item.id === "string" && typeof item.question === "string" && typeof item.answer === "string") : [];
+  } catch { return []; }
+}
+function writeOfflineQueue(items) {
+  try {
+    if (!items.length) window.localStorage.removeItem(OFFLINE_QUEUE_KEY);
+    else window.localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(items.slice(0, 30)));
+  } catch {}
+}
+function itemMatchesScope(item, scope) {
+  if (!scope || typeof scope !== "object") return true;
+  if (Array.isArray(scope.cueIds) && scope.cueIds.length > 0 && !scope.cueIds.includes(item.cueId)) return false;
+  if (Array.isArray(scope.propositionIds) && scope.propositionIds.length > 0 && !scope.propositionIds.includes(item.propositionId)) return false;
+  if (Array.isArray(scope.deckIds) && scope.deckIds.length > 0 && Array.isArray(item.deckIds) && !item.deckIds.some(id => scope.deckIds.includes(id))) return false;
+  return true;
+}
+function hasOfflineCard(scope) {
+  return readOfflineQueue().some(item => itemMatchesScope(item, scope));
+}
+function consumeOfflineCard(scope) {
+  const queue = readOfflineQueue();
+  if (!queue.length) return null;
+  const idx = queue.findIndex(item => itemMatchesScope(item, scope));
+  if (idx === -1) return null;
+  const card = queue[idx];
+  const rest = [...queue.slice(0, idx), ...queue.slice(idx + 1)];
+  writeOfflineQueue(rest);
+  const remaining = rest.filter(item => itemMatchesScope(item, scope)).length;
+  return { card, remaining };
+}
 function readPendingRatings() {
   try {
     const raw = window.localStorage.getItem(PENDING_RATINGS_KEY);
@@ -65,6 +101,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
   let flushing = null;
   const flushPendingRatings = async () => {
     if (flushing || owner.signal.aborted) return flushing;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return 0;
     const queue = readPendingRatings();
     if (!queue.length) return 0;
     flushing = (async () => {
@@ -72,11 +109,21 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
       let synced = 0;
       for (const item of queue) {
         try {
-          await ctx.call("rate-review", item);
+          await ctx.call("rate-review", { ticketId: item.ticketId, rating: item.rating, requestId: item.requestId });
           synced++;
         } catch (cause) {
-          if (isLikelyNetworkError(cause)) remaining.push(item);
-          // Non-network rejection (e.g. expired ticket) drops cleanly rather than looping forever.
+          if (isLikelyNetworkError(cause)) {
+            remaining.push(item);
+          } else if (item.propositionId && item.cueId) {
+            // Ticket expired across restart, plugin reload, or midnight rollover:
+            // reconcile durably by (propositionId, cueId, rating, at, requestId).
+            try {
+              await ctx.call("sync-offline-review", item);
+              synced++;
+            } catch (syncCause) {
+              if (isLikelyNetworkError(syncCause)) remaining.push(item);
+            }
+          }
         }
       }
       writePendingRatings(remaining);
@@ -91,6 +138,23 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
     const onOnline = () => { void flushPendingRatings(); };
     window.addEventListener("online", onOnline);
     owner.signal.addEventListener("abort", () => window.removeEventListener("online", onOnline), { once: true });
+    if (typeof navigator !== "undefined" && navigator.onLine !== false && readPendingRatings().length > 0) {
+      void flushPendingRatings();
+    }
+    try {
+      if (window.localStorage.getItem("lh:tts-enabled") === null && typeof fetch === "function") {
+        fetch("/api/settings", { cache: "no-store" })
+          .then(res => (res.ok ? res.json() : null))
+          .then(data => {
+            const val = data?.settings?.general?.ttsEnabled ?? data?.general?.ttsEnabled;
+            if (typeof val === "boolean") window.localStorage.setItem("lh:tts-enabled", val ? "1" : "0");
+          })
+          .catch(() => {});
+      }
+    } catch {}
+    if (typeof navigator !== "undefined" && navigator.serviceWorker && typeof navigator.serviceWorker.register === "function") {
+      try { void navigator.serviceWorker.register("/sw.js").catch(() => {}); } catch {}
+    }
   }
   const dispose = () => { owner.abort(); active?.close(); };
   owner.signal.addEventListener("abort", () => active?.close(), { once: true });
@@ -258,10 +322,29 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         if (content.signal.aborted) return;
         const pending = reset();
         footer.append(el("p", "fc-review-meta", "Loading next card…"));
+        let offlineItem = null;
         try {
           if (readPendingRatings().length > 0) await flushPendingRatings();
           if (pending.aborted) return;
-          const result = await ctx.call("next-review", scope);
+          let result;
+          try {
+            result = await ctx.call("next-review", scope);
+            if (Array.isArray(result?.prefetch) && result.prefetch.length > 0) {
+              writeOfflineQueue(result.prefetch);
+            }
+          } catch (cause) {
+            if (isLikelyNetworkError(cause)) {
+              const cached = consumeOfflineCard(scope);
+              if (cached) {
+                offlineItem = cached.card;
+                result = { ticket: cached.card, remaining: cached.remaining };
+              } else {
+                throw cause;
+              }
+            } else {
+              throw cause;
+            }
+          }
           if (pending.aborted) return;
           const cs = reset();
           if (!result.ticket) {
@@ -277,7 +360,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
             return;
           }
           const ticket = result.ticket;
-          const { answer, actions, error, touchHint } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
+          const { answer, actions, error, touchHint } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready${offlineItem ? " (offline)" : ""}`);
           if (lastReviewId) {
             undoAction = async () => {
               if (!lastReviewId || cs.aborted) return;
@@ -305,6 +388,49 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
           const typeToggle = el("button", "fc-util-btn", "Type answer");
           typeToggle.type = "button";
           utils.append(typeToggle);
+          // Opt-in Read Aloud TTS when general.ttsEnabled is active (supports Romanian ro-RO voices).
+          let revealedAnswerText = "";
+          if (typeof window !== "undefined" && "speechSynthesis" in window) {
+            let ttsOn = false;
+            try { ttsOn = window.localStorage.getItem("lh:tts-enabled") === "1"; } catch {}
+            if (ttsOn) {
+              const ttsBtn = el("button", "fc-util-btn", "Read aloud");
+              ttsBtn.type = "button";
+              let speaking = false;
+              const stripForSpeech = s => String(s || "")
+                .replace(/```[\s\S]*?```/g, " code block ")
+                .replace(/\$\$[\s\S]*?\$\$/g, " formula ")
+                .replace(/\$([^$\n]+)\$/g, "$1")
+                .replace(/[#*_>`~]/g, " ")
+                .replace(/\s+/g, " ")
+                .trim();
+              const stopTts = () => {
+                try { window.speechSynthesis.cancel(); } catch {}
+                speaking = false;
+                ttsBtn.textContent = "Read aloud";
+              };
+              cs.addEventListener("abort", stopTts, { once: true });
+              ttsBtn.addEventListener("click", () => {
+                if (speaking) { stopTts(); return; }
+                const spoken = stripForSpeech(revealedAnswerText ? `${ticket.question}. ${revealedAnswerText}` : ticket.question);
+                if (!spoken) return;
+                window.speechSynthesis.cancel();
+                const u = new SpeechSynthesisUtterance(spoken);
+                if (/[ăâîșțĂÂÎȘȚşţŞŢ]|\b(?:este|sunt|pentru|despre|funcția|derivata|integrala|romanul|poezia|personajul)\b/i.test(spoken)) {
+                  u.lang = "ro-RO";
+                  const voices = typeof window.speechSynthesis.getVoices === "function" ? window.speechSynthesis.getVoices() : [];
+                  const ro = voices.find(v => /^ro\b/i.test(v.lang));
+                  if (ro) u.voice = ro;
+                }
+                u.onend = () => { speaking = false; ttsBtn.textContent = "Read aloud"; };
+                u.onerror = () => { speaking = false; ttsBtn.textContent = "Read aloud"; };
+                speaking = true;
+                ttsBtn.textContent = "Stop reading";
+                window.speechSynthesis.speak(u);
+              }, { signal: cs });
+              utils.append(ttsBtn);
+            }
+          }
           footer.insertBefore(utils, touchHint);
           const ensureTypedWrap = () => {
             if (typedWrap) return;
@@ -367,7 +493,9 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
             revealBusy = true; revealButton.update({ disabled: true });
             typeToggle.disabled = true;
             try {
-              const result = await ctx.call("reveal-review", { ticketId: ticket.id });
+              const result = offlineItem
+                ? { answer: offlineItem.answer, intervals: offlineItem.intervals || { 1: 600000, 2: 86400000, 3: 86400000, 4: 345600000 } }
+                : await ctx.call("reveal-review", { ticketId: ticket.id });
               if (cs.aborted) return;
               revealed = true; error.textContent = "";
               card.dataset.revealed = "1";
@@ -377,13 +505,15 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 if (!typedInput?.value.trim()) typedWrap.remove();
                 else { typedInput.readOnly = true; if (typedActions) typedActions.hidden = true; }
               }
-              utils.remove();
+              typeToggle.remove();
+              if (utils.children.length === 0) utils.remove();
               if (gradeResult && gradeResult.feedback) {
                 const verdictLabel = gradeResult.verdict === "correct" ? "Correct" : gradeResult.verdict === "partial" ? "Partial" : "Missed";
                 const banner = el("div", "fc-grade-feedback", `${verdictLabel}: ${gradeResult.feedback}`);
                 banner.dataset.verdict = gradeResult.verdict || "partial";
                 footer.insertBefore(banner, actions);
               }
+              revealedAnswerText = typeof result.answer === "string" ? result.answer : "";
               markdown(answer, result.answer, cs);
               focusOwned();
               revealButton.dispose(); actions.replaceChildren();
@@ -394,26 +524,74 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 ratingBusy = true;
                 ratingButtons.forEach(handle => handle.update({ disabled: true }));
                 if (!requests.has(rating)) requests.set(rating, crypto.randomUUID());
+                const reqId = requests.get(rating);
+                const payload = {
+                  ticketId: ticket.id,
+                  propositionId: ticket.propositionId,
+                  cueId: ticket.cueId,
+                  rating,
+                  requestId: reqId,
+                  at: Date.now(),
+                };
                 let accepted = false;
                 try {
                   // Do not cancel accepted work when the view closes. A transport
                   // retry of the same rating uses the exact same request identity.
-                  const graded = await ctx.call("rate-review", { ticketId: ticket.id, rating, requestId: requests.get(rating) });
+                  const graded = await ctx.call("rate-review", { ticketId: ticket.id, rating, requestId: reqId });
                   lastReviewId = graded?.reviewId ?? null;
                   accepted = true;
                 } catch (cause) {
-                  if (isLikelyNetworkError(cause)) {
+                  if (!isLikelyNetworkError(cause) && offlineItem && ticket.propositionId && ticket.cueId) {
+                    // Reconnected after server restart or day rollover while viewing a prefetched offline card:
+                    // reconcile durably via sync-offline-review instead of failing on an expired ticket.
+                    try {
+                      const synced = await ctx.call("sync-offline-review", payload);
+                      lastReviewId = synced?.reviewId ?? null;
+                      accepted = true;
+                    } catch (syncCause) {
+                      if (isLikelyNetworkError(syncCause)) {
+                        const existing = readPendingRatings();
+                        if (!existing.some(item => item.requestId === reqId)) {
+                          existing.push(payload);
+                          writePendingRatings(existing);
+                        }
+                        accepted = true;
+                        if (!cs.aborted) {
+                          if (hasOfflineCard(scope)) await nextReview();
+                          else {
+                            reset();
+                            const doneMsg = el("p", "fc-review-meta", "Offline — all cached cards reviewed. Ratings are saved locally and will sync automatically on reconnect.");
+                            doneMsg.setAttribute("role", "status");
+                            footer.append(doneMsg);
+                          }
+                        }
+                        return;
+                      }
+                      failed(syncCause);
+                      return;
+                    }
+                  } else if (isLikelyNetworkError(cause)) {
                     const existing = readPendingRatings();
-                    const reqId = requests.get(rating);
                     if (!existing.some(item => item.requestId === reqId)) {
-                      existing.push({ ticketId: ticket.id, rating, requestId: reqId });
+                      existing.push(payload);
                       writePendingRatings(existing);
                     }
-                    if (!cs.aborted) error.textContent = "Offline — rating saved locally and will sync on reconnect.";
+                    accepted = true;
+                    if (!cs.aborted) {
+                      if (hasOfflineCard(scope)) {
+                        await nextReview();
+                      } else {
+                        reset();
+                        const doneMsg = el("p", "fc-review-meta", "Offline — all cached cards reviewed. Ratings are saved locally and will sync automatically on reconnect.");
+                        doneMsg.setAttribute("role", "status");
+                        footer.append(doneMsg);
+                      }
+                    }
+                    return;
+                  } else {
+                    failed(cause);
                     return;
                   }
-                  failed(cause);
-                  return;
                 } finally {
                   ratingBusy = false;
                   if (!cs.aborted && !accepted) ratingButtons.forEach(handle => handle.update({ disabled: false }));
@@ -485,5 +663,17 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
       if (closed) handle.dispose();
     } catch (cause) { close(); throw cause; }
   }
-  return { open: scope => present(scope), openPractice: cards => present(undefined, cards), dispose };
+  const prefetch = async (scope = {}) => {
+    if (owner.signal.aborted) return 0;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return 0;
+    try {
+      const res = await ctx.call("prefetch-due", scope);
+      if (!owner.signal.aborted && Array.isArray(res?.items) && res.items.length > 0) {
+        writeOfflineQueue(res.items);
+        return res.items.length;
+      }
+    } catch { /* best-effort offline prefetch */ }
+    return 0;
+  };
+  return { open: scope => present(scope), openPractice: cards => present(undefined, cards), prefetch, dispose };
 }

@@ -148,12 +148,13 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
     { key: 'due', header: 'Due', width: '3rem', align: 'right' },
     { key: 'new', header: 'New today', width: '6rem', align: 'right' },
   ] }, { signal });
+  const foldSearch = text => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[şș]/gi, 's').replace(/[ţț]/gi, 't').toLocaleLowerCase();
   function render() {
     if (!live() || !state) return;
     const liveProps = state.propositions.filter(p => !p.archived), byId = new Map(liveProps.map(p => [p.id, p]));
     const allowed = new Set([...state.decks.filter(d => !d.propositionIds.some(id => byId.has(id))).map(d => `deck:${d.id}`), ...liveProps.flatMap(leaves)]);
     for (const key of selected) if (!allowed.has(key)) selected.delete(key);
-    const includes = p => !query || [p.name, p.statement, ...p.cues.filter(c => !c.deleted).flatMap(c => [c.question, c.answer])].some(text => String(text || '').toLocaleLowerCase().includes(query));
+    const includes = p => !query || [p.name, p.statement, ...p.cues.filter(c => !c.deleted).flatMap(c => [c.question, c.answer])].some(text => foldSearch(text).includes(query));
     const seen = new Set();
     function row(key, data, label, tokens, children) {
       seen.add(key);
@@ -169,7 +170,7 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
     const rows = [];
     for (const deck of state.decks) {
       const all = deck.propositionIds.map(id => byId.get(id)).filter(Boolean);
-      const deckMatches = !query || deck.name.toLocaleLowerCase().includes(query);
+      const deckMatches = !query || foldSearch(deck.name).includes(query);
       const matching = all.filter(p => deckMatches || includes(p));
       if (query && !deckMatches && !matching.length) continue;
       const key = `deck:${deck.id}`, tokens = all.length ? [...new Set(all.flatMap(leaves))] : [`deck:${deck.id}`];
@@ -191,7 +192,7 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
   const dispose = () => { if (disposed) return; disposed = true; tree.dispose(); viewport.remove(); empty.remove(); selected.clear(); records.clear(); factories.clear(); mounted.clear(); drafts.clear(); };
   signal.addEventListener('abort', dispose, { once: true });
   return {
-    update(next, search = '') { if (!live()) return; const q = search.toLocaleLowerCase().trim(); if (q !== query) searchFolds.clear(); query = q; state = next; render(); },
+    update(next, search = '') { if (!live()) return; const q = foldSearch(search).trim(); if (q !== query) searchFolds.clear(); query = q; state = next; render(); },
     selection,
     clearSelection() { if (!live()) return; selected.clear(); render(); },
     revealDeck(id, propositionId) {

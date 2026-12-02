@@ -39,6 +39,16 @@ function headlineArg(tool: string, input: unknown): string {
 	if (tool === "list_propositions" && typeof inp.session === "string" && inp.session.length > 0) {
 		return inp.session;
 	}
+	if ((tool === "syllabus_status" || tool === "syllabus_update") && typeof inp.file === "string" && inp.file.length > 0) {
+		return inp.file;
+	}
+	if (tool === "record_exam_result") {
+		const parts = [typeof inp.subject === "string" ? inp.subject : "", typeof inp.title === "string" ? inp.title : ""].filter(Boolean);
+		return parts.join(" · ");
+	}
+	if (tool === "list_exam_results" && typeof inp.subject === "string" && inp.subject.length > 0) {
+		return inp.subject;
+	}
 	return "";
 }
 

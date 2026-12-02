@@ -17,6 +17,7 @@ import {
 	deriveEpistemicSnapshot,
 	extractPracticeEvidence,
 	extractTeachingChecks,
+	foldDiacritics,
 	type EpistemicSnapshot,
 	type FlashcardScheduleSnapshot,
 	type PracticeEvidence,
@@ -28,6 +29,7 @@ import {
 	type CalibrationProfile,
 	type CalibrationSample,
 } from "../core/calibration.ts";
+import { expandFolderSubtreeIds, sourceIdsInFolders } from "../core/source-organization.ts";
 import { getPluginHost } from "./plugins.ts";
 import { stores } from "./stores.ts";
 
@@ -117,8 +119,14 @@ function studyDayKey(now: number, dayStart: number): { day: string; start: numbe
 }
 
 /** Count all flashcards ready to review right now across every deck (due reviews +
- *  available daily new introductions up to each deck's `newLimit`). */
-export function readFlashcardReadyCount(now = Date.now(), liveGraphIds?: ReadonlySet<string>): number {
+ *  available daily new introductions up to each deck's `newLimit`). When scoped to
+ *  subject folder(s), graph cards filter to `liveGraphIds` and file/manual cards
+ *  only count if their deck name matches an active folder name. */
+export function readFlashcardReadyCount(
+	now = Date.now(),
+	liveGraphIds?: ReadonlySet<string>,
+	scopedFolderNames?: readonly string[],
+): number {
 	const found = readFlashcardsRaw();
 	if (!found) return 0;
 	const data = found.data;
@@ -137,8 +145,19 @@ export function readFlashcardReadyCount(now = Date.now(), liveGraphIds?: Readonl
 		}
 	}
 
-	const isLiveProp = (p: RawFlashcardsFile["propositions"][string]): boolean => {
-		if (p.origin === "file" || p.origin === "manual") return true;
+	const isScoped = Array.isArray(scopedFolderNames) && scopedFolderNames.length > 0;
+	const foldedFolderNeedles = isScoped
+		? scopedFolderNames.map((n) => foldDiacritics(n).trim()).filter(Boolean)
+		: [];
+	const deckMatchesFolder = (deckName: string | undefined): boolean => {
+		if (!isScoped) return true;
+		const folded = foldDiacritics(deckName ?? "").trim();
+		if (!folded) return false;
+		return foldedFolderNeedles.some((needle) => folded.includes(needle) || needle.includes(folded));
+	};
+
+	const isLiveProp = (p: RawFlashcardsFile["propositions"][string], deckMatches: boolean): boolean => {
+		if (p.origin === "file" || p.origin === "manual") return !isScoped || deckMatches;
 		return liveGraphIds ? liveGraphIds.has(p.id) : true;
 	};
 
@@ -148,9 +167,10 @@ export function readFlashcardReadyCount(now = Date.now(), liveGraphIds?: Readonl
 
 	for (const d of decks) {
 		const limit = typeof d.newLimit === "number" && Number.isFinite(d.newLimit) ? d.newLimit : 20;
+		const dMatch = deckMatchesFolder((d as { name?: string }).name);
 		for (const pid of d.propositionIds ?? []) {
 			const p = data.propositions[pid];
-			if (!p || p.suspended || p.buriedUntilDay === day || !isLiveProp(p)) continue;
+			if (!p || p.suspended || p.buriedUntilDay === day || !isLiveProp(p, dMatch)) continue;
 			const hasCue = (p.cues ?? []).some((c) => !c.deleted);
 			if (!hasCue) continue;
 			const st = p.schedule?.state ?? 0;
@@ -224,7 +244,10 @@ function readChatEvidenceCached(chatId: string): CachedChatEvidence | null {
 	return entry;
 }
 
-export function getEpistemicSnapshot(now = Date.now()): {
+export function getEpistemicSnapshot(
+	now = Date.now(),
+	opts?: { folderIds?: readonly string[] },
+): {
 	epistemic: EpistemicSnapshot;
 	calibration: CalibrationProfile;
 } {
@@ -248,6 +271,26 @@ export function getEpistemicSnapshot(now = Date.now()): {
 		if (ev.calibration.length > 0) calibrationSamples.push(...ev.calibration);
 	}
 
+	let scopedNodeIds: Set<string> | undefined;
+	let scopedFolderNames: string[] | undefined;
+	const folderIds = opts?.folderIds?.filter((id) => typeof id === "string" && id.trim().length > 0) ?? [];
+	if (folderIds.length > 0) {
+		try {
+			const org = stores.sourceOrganizationStore.read();
+			const matchingSources = sourceIdsInFolders(org, folderIds);
+			const subtreeFolderIds = expandFolderSubtreeIds(org, folderIds);
+			scopedFolderNames = org.folders.filter((f) => subtreeFolderIds.has(f.id)).map((f) => f.name);
+			scopedNodeIds = new Set<string>();
+			for (const node of graph.nodes) {
+				if (node.provenance.some((p) => matchingSources.has(p.chatId))) {
+					scopedNodeIds.add(node.id);
+				}
+			}
+		} catch {
+			// Fall back to unscoped snapshot if organization is unavailable
+		}
+	}
+
 	const flashcards = readFlashcardSchedules();
 	const epistemic = deriveEpistemicSnapshot({
 		nodes: graph.nodes,
@@ -256,19 +299,21 @@ export function getEpistemicSnapshot(now = Date.now()): {
 		teachingChecksByChat,
 		flashcards,
 		now,
+		...(scopedNodeIds ? { scopedNodeIds } : {}),
 	});
-	const liveGraphIds = new Set(graph.nodes.map((n) => n.id));
-	epistemic.readyFlashcardsCount = readFlashcardReadyCount(now, liveGraphIds);
+	const liveGraphIds = scopedNodeIds ?? new Set(graph.nodes.map((n) => n.id));
+	epistemic.readyFlashcardsCount = readFlashcardReadyCount(now, liveGraphIds, scopedFolderNames);
 	const calibration = computeCalibrationProfile(calibrationSamples);
 	return { epistemic, calibration };
 }
 
-/** Closed-loop credit: when Practice concludes cleanly (solved, rung null/R0/R1),
- *  gently advance matching Flashcards propositions through the Flashcards plugin's
- *  single in-memory store so external writes never race or get clobbered. */
+/** Closed-loop Practice ↔ Flashcards FSRS sync:
+ *  - Clean solves (rating 3 or 4) advance matching Flashcards via FSRS math.
+ *  - Heavy-hint solves (rating 2) or misses/surrenders (rating 1) penalize/resurface
+ *    matching Flashcards via FSRS so forgotten propositions come back for review. */
 export async function creditFlashcardsFromPractice(
 	propositionIds: readonly string[],
-	rating: 3 | 4 = 3,
+	rating: 1 | 2 | 3 | 4 = 3,
 ): Promise<number> {
 	if (propositionIds.length === 0) return 0;
 	try {

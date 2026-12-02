@@ -57,6 +57,10 @@ export interface PracticeEvidence {
 export interface TeachingCheckEvidence {
 	chatId: string;
 	messageId?: string;
+	/** ID of the assistant message whose toolCall posed this check. */
+	assistantMessageId?: string;
+	/** Ordered index of the posing assistant message in the chat transcript. */
+	assistantMessageIndex?: number;
 	correct: boolean;
 	dontKnow: boolean;
 	confidence?: number;
@@ -135,8 +139,14 @@ export function fsrsRetrievability(elapsedDays: number, stability: number): numb
 	return Math.max(0, Math.min(1, Number(val.toFixed(4))));
 }
 
-/** Extract all practice conclude events (paired with their preceding problem targets) from chat messages. */
+/** Extract all practice conclude events (paired with their preceding accepted problem targets) from chat messages. */
 export function extractPracticeEvidence(chatId: string, messages: readonly LhMessage[]): PracticeEvidence[] {
+	const erroredCallIds = new Set<string>();
+	for (const m of messages) {
+		if (m.role === "toolResult" && m.isError === true && typeof (m as { toolCallId?: unknown }).toolCallId === "string") {
+			erroredCallIds.add((m as { toolCallId: string }).toolCallId);
+		}
+	}
 	const out: PracticeEvidence[] = [];
 	let currentTargets: string[] = [];
 	for (const m of messages) {
@@ -144,6 +154,7 @@ export function extractPracticeEvidence(chatId: string, messages: readonly LhMes
 		const ts = typeof m.timestamp === "number" ? m.timestamp : Date.now();
 		for (const block of m.content) {
 			if (block.type !== "toolCall") continue;
+			if (typeof block.id === "string" && erroredCallIds.has(block.id)) continue;
 			if (block.name === "problem" || block.name === "coding_problem" || block.name === "sketch_problem" || block.name === "derivation_problem") {
 				const args = (block.arguments ?? {}) as { target?: unknown };
 				currentTargets = Array.isArray(args.target)
@@ -169,8 +180,18 @@ export function extractPracticeEvidence(chatId: string, messages: readonly LhMes
 	return out;
 }
 
-/** Extract session-level teaching check outcomes from chat messages. */
+/** Extract teaching check outcomes from chat messages, linked back to the posing assistant message. */
 export function extractTeachingChecks(chatId: string, messages: readonly LhMessage[]): TeachingCheckEvidence[] {
+	const callToAssistant = new Map<string, { id?: string; index: number }>();
+	for (let i = 0; i < messages.length; i++) {
+		const m = messages[i]!;
+		if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
+		for (const block of m.content) {
+			if (block.type === "toolCall" && typeof block.id === "string") {
+				callToAssistant.set(block.id, { id: m.id, index: i });
+			}
+		}
+	}
 	const out: TeachingCheckEvidence[] = [];
 	for (const m of messages) {
 		if (m.role !== "toolResult") continue;
@@ -185,9 +206,13 @@ export function extractTeachingChecks(chatId: string, messages: readonly LhMessa
 					? details.isCorrect
 					: !dontKnow;
 		const confidence = typeof details.confidence === "number" ? details.confidence : undefined;
+		const callId = (m as { toolCallId?: string }).toolCallId;
+		const origin = typeof callId === "string" ? callToAssistant.get(callId) : undefined;
 		out.push({
 			chatId,
 			messageId: m.id,
+			...(origin?.id ? { assistantMessageId: origin.id } : {}),
+			...(origin !== undefined ? { assistantMessageIndex: origin.index } : {}),
 			correct: isCorrect && !dontKnow,
 			dontKnow,
 			confidence,
@@ -254,6 +279,8 @@ export interface DeriveEpistemicInput {
 	flashcards: ReadonlyMap<string, FlashcardScheduleSnapshot>;
 	now?: number;
 	leechThreshold?: number;
+	/** Optional subset of proposition IDs (e.g. from selected subject folders) to scope snapshot aggregates and dailyQueue while still computing blast radius on the full dependency graph. */
+	scopedNodeIds?: ReadonlySet<string>;
 }
 
 /** Pure derivation of the full Epistemic State Snapshot. */
@@ -291,14 +318,30 @@ export function deriveEpistemicSnapshot(input: DeriveEpistemicInput): EpistemicS
 		const pEvents = practiceByNode.get(node.id) ?? [];
 		const fc = input.flashcards.get(node.id);
 
-		// Teaching session provenance stats
+		// Teaching session provenance stats: prefer message-anchored check attribution
+		// when provenance carries messageIds; fall back to session-wide checks otherwise.
 		const sessionIds = new Set(node.provenance.map((p) => p.chatId).filter((id) => !id.startsWith("src_")));
+		const provenanceMsgIdsByChat = new Map<string, Set<string>>();
+		for (const p of node.provenance) {
+			if (p.chatId.startsWith("src_")) continue;
+			if (p.messageId) {
+				let set = provenanceMsgIdsByChat.get(p.chatId);
+				if (!set) provenanceMsgIdsByChat.set(p.chatId, (set = new Set()));
+				set.add(p.messageId);
+			}
+		}
 		let checkPasses = 0;
 		let checkMisses = 0;
 		let latestTeachingAt: number | null = null;
 		for (const cid of sessionIds) {
 			const checks = input.teachingChecksByChat.get(cid) ?? [];
-			for (const chk of checks) {
+			const anchoredIds = provenanceMsgIdsByChat.get(cid);
+			let matched = checks;
+			if (anchoredIds && anchoredIds.size > 0) {
+				const direct = checks.filter((chk) => chk.assistantMessageId && anchoredIds.has(chk.assistantMessageId));
+				if (direct.length > 0) matched = direct;
+			}
+			for (const chk of matched) {
 				if (chk.correct) checkPasses++;
 				else checkMisses++;
 				if (latestTeachingAt === null || chk.at > latestTeachingAt) latestTeachingAt = chk.at;
@@ -431,7 +474,30 @@ export function deriveEpistemicSnapshot(input: DeriveEpistemicInput): EpistemicS
 		nodeStates[node.id]!.sandFoundations = sand;
 	}
 
-	const allStates = Object.values(nodeStates);
+	// Optional subject/folder scoping: preserve full-graph blast radius & sandFoundations
+	// while filtering counts, averages, topFragile, and dailyQueue to scopedNodeIds.
+	const scope = input.scopedNodeIds;
+	const scopedNodes = scope ? input.nodes.filter((n) => scope.has(n.id)) : input.nodes;
+	const scopedNodeStates: Record<string, NodeEpistemicState> = scope
+		? Object.fromEntries(scopedNodes.map((n) => [n.id, nodeStates[n.id]!]))
+		: nodeStates;
+
+	const scopedCounts: Record<EpistemicStatus, number> = scope
+		? { untested: 0, misconceived: 0, fragile: 0, decaying: 0, "lesson-active": 0, retrievable: 0, solid: 0 }
+		: counts;
+	let scopedDue = dueFlashcardsCount;
+	let scopedLeeches = leechCount;
+	if (scope) {
+		scopedDue = 0;
+		scopedLeeches = 0;
+		for (const st of Object.values(scopedNodeStates)) {
+			scopedCounts[st.status]++;
+			if (st.flashcardStats.due) scopedDue++;
+			if (st.flashcardStats.leech) scopedLeeches++;
+		}
+	}
+
+	const allStates = Object.values(scopedNodeStates);
 	const averageRetrievability = allStates.length > 0
 		? Number((allStates.reduce((acc, s) => acc + s.retrievability, 0) / allStates.length).toFixed(3))
 		: 0;
@@ -441,16 +507,16 @@ export function deriveEpistemicSnapshot(input: DeriveEpistemicInput): EpistemicS
 		.sort((a, b) => b.blastRadius - a.blastRadius)
 		.slice(0, 12);
 
-	const dailyQueue = selectDailyPracticeQueue(input.nodes, nodeStates, 12);
+	const dailyQueue = selectDailyPracticeQueue(scopedNodes, scopedNodeStates, 12);
 
 	return {
 		computedAt: new Date(now).toISOString(),
-		totalNodes: input.nodes.length,
-		counts,
+		totalNodes: scopedNodes.length,
+		counts: scopedCounts,
 		averageRetrievability,
-		dueFlashcardsCount,
-		leechCount,
-		nodes: nodeStates,
+		dueFlashcardsCount: scopedDue,
+		leechCount: scopedLeeches,
+		nodes: scopedNodeStates,
 		topFragile,
 		dailyQueue,
 	};

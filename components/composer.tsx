@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { normalizeImageFiles, type CapturedImage } from "@/lib/image-capture";
+import { countWords } from "@/src/core";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 
@@ -248,8 +249,16 @@ export function Composer({
 				}}
 				placeholder={placeholder}
 				autoFocus={autoFocus}
-				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
+				className="field-sizing-content lh-input max-h-80 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 			/>
+			{countWords(value) >= 10 && (
+				<span
+					data-testid="composer-word-count"
+					className="self-end px-2.5 pb-0.5 text-[11px] tabular-nums text-muted-foreground/75"
+				>
+					{countWords(value)} words
+				</span>
+			)}
 			</div>
 			<div className="flex items-center justify-between gap-1.5 sm:contents">
 				<div className="flex items-center gap-1 sm:contents">

@@ -16,6 +16,15 @@ export function stripMarkdownForSpeech(markdown: string): string {
 		.trim();
 }
 
+const ROMANIAN_DIACRITICS_RE = /[ăâîșțĂÂÎȘȚşţŞŢ]/;
+const ROMANIAN_WORDS_RE = /\b(?:este|sunt|pentru|despre|astfel|deoarece|funcția|derivata|integrala|romanul|poezia|personajul|subiectul|baremul)\b/i;
+
+/** Detect Romanian prose so Web Speech TTS selects a Romanian voice instead of reading Romanian in English. */
+export function detectSpeechLang(text: string): string | null {
+	if (ROMANIAN_DIACRITICS_RE.test(text) || ROMANIAN_WORDS_RE.test(text)) return "ro-RO";
+	return null;
+}
+
 export function ReadAloudButton({ text }: { text: string }) {
 	const [speaking, setSpeaking] = useState(false);
 	const [supported, setSupported] = useState(false);
@@ -40,6 +49,13 @@ export function ReadAloudButton({ text }: { text: string }) {
 		if (!clean) return;
 		window.speechSynthesis.cancel();
 		const utterance = new SpeechSynthesisUtterance(clean);
+		const lang = detectSpeechLang(clean);
+		if (lang) {
+			utterance.lang = lang;
+			const voices = window.speechSynthesis.getVoices?.() ?? [];
+			const match = voices.find((v) => v.lang?.toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
+			if (match) utterance.voice = match;
+		}
 		utterance.rate = 1.02;
 		utterance.onend = () => setSpeaking(false);
 		utterance.onerror = () => setSpeaking(false);

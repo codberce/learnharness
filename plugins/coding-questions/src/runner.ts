@@ -4,6 +4,9 @@ import path from "node:path";
 import util from "node:util";
 import vm from "node:vm";
 import type { CodingTestResult, CodingTests } from "./test-result.ts";
+import { CPP_RUNNER_PROGRAM, detectCppCompiler, isCStandard, parseCppTestSpec, runCppTestsAsync, runCppTestsSync } from "./cpp-runner.ts";
+
+export { CPP_RUNNER_PROGRAM };
 
 const TIMEOUT_MS = 30_000;
 const SANDBOX_TIMEOUT_MS = 5_000;
@@ -196,11 +199,18 @@ async function observeProcess(
   });
 }
 
-/** Extract the first fenced code block from a Markdown modelSolution. */
-export function extractFencedCode(markdown: string): string | null {
-  const match = /```[^\n]*\n([\s\S]*?)```/.exec(markdown);
-  if (!match) return null;
-  return match[1] ?? null;
+/** Extract a fenced code block from a Markdown modelSolution, preferring blocks tagged with one of `preferredLanguages` when present. */
+export function extractFencedCode(markdown: string, preferredLanguages?: readonly string[]): string | null {
+  const re = /```([^\n]*)\n([\s\S]*?)```/g;
+  let first: string | null = null;
+  const wanted = preferredLanguages?.map(l => l.toLowerCase()) ?? [];
+  for (const match of markdown.matchAll(re)) {
+    const lang = (match[1] ?? "").trim().toLowerCase().split(/\s+/)[0] ?? "";
+    const code = match[2] ?? "";
+    if (first === null) first = code;
+    if (wanted.length > 0 && wanted.includes(lang)) return code;
+  }
+  return first;
 }
 
 /** Zero-dependency isolated JS execution using node:vm with NO host process/fs/require/network globals. */
@@ -283,18 +293,94 @@ export function runSandboxedJsSync({ answer, tests, timeoutMs = SANDBOX_TIMEOUT_
   }
 }
 
-/** Verify a posed problem's modelSolution synchronously when using js-sandbox. */
-export function verifyModelSolutionSync(modelSolution: string, tests: CodingTests): string[] | undefined {
-  if (tests.program !== JS_SANDBOX_PROGRAM) return undefined;
-  const code = extractFencedCode(modelSolution);
-  if (!code || !/\S/.test(code)) return undefined;
-  const outcome = runSandboxedJsSync({ answer: code, tests });
-  if (outcome.status === "passed") return undefined;
-  const detail = outcome.message || outcome.stderr.trim() || outcome.stdout.trim() || `exit ${outcome.exitCode}`;
-  return [`Model solution failed pose-time sandbox verification: ${detail.slice(0, 400)}`];
+/** Synchronous structural spec validation for validateQuestion / validateProblem (zero blocking). */
+export function validateModelSolutionSpecSync(modelSolution: string, tests: CodingTests): string[] | undefined {
+  if (tests.program === JS_SANDBOX_PROGRAM) {
+    const code = extractFencedCode(modelSolution, ["js", "javascript", "mjs", "cjs"]);
+    if (!code || !/\S/.test(code)) return undefined;
+    const outcome = runSandboxedJsSync({ answer: code, tests });
+    if (outcome.status === "passed") return undefined;
+    const detail = outcome.message || outcome.stderr.trim() || outcome.stdout.trim() || `exit ${outcome.exitCode}`;
+    return [`Model solution failed pose-time sandbox verification: ${detail.slice(0, 400)}`];
+  }
+  if (tests.program === CPP_RUNNER_PROGRAM) {
+    try {
+      parseCppTestSpec(tests.code);
+    } catch (err) {
+      return [`Invalid cpp-runner test specification: ${errorMessage(err)}`];
+    }
+    return undefined;
+  }
+  return undefined;
 }
 
-/** Run the teacher's process recipe verbatim, or route js-sandbox recipes into the isolated node:vm sandbox. */
+/** Non-blocking asynchronous pose-time verification (supports AbortSignal, never freezes event loop on large C++ stress suites). */
+export async function verifyModelSolutionAsync(
+  modelSolution: string,
+  tests: CodingTests,
+  signal?: AbortSignal,
+): Promise<string[] | undefined> {
+  checkAbort(signal);
+  if (tests.program === CPP_RUNNER_PROGRAM) {
+    let spec;
+    try {
+      spec = parseCppTestSpec(tests.code);
+    } catch (err) {
+      return [`Invalid cpp-runner test specification: ${errorMessage(err)}`];
+    }
+    if (!detectCppCompiler(isCStandard(spec.standard)).available) return undefined;
+    const code = extractFencedCode(modelSolution, ["cpp", "c++", "cc", "cxx", "c"]);
+    if (!code || !/\S/.test(code)) {
+      return ["C++ modelSolution must contain a fenced code block (```cpp ... ```) so it can be verified at pose time."];
+    }
+    const outcome = await runCppTestsAsync({
+      answer: code,
+      rawSpec: tests.code,
+      env: sanitizedRunnerEnv(process.env) as NodeJS.ProcessEnv,
+      signal,
+    });
+    if (outcome.status === "passed") return undefined;
+    const detail = outcome.stderr.trim() || outcome.stdout.trim() || outcome.message || `exit ${outcome.exitCode}`;
+    return [`C++ model solution failed pose-time verification: ${detail.slice(0, 500)}`];
+  }
+  return undefined;
+}
+
+/** Verify a posed problem's modelSolution synchronously for js-sandbox and cpp-runner. */
+export function verifyModelSolutionSync(modelSolution: string, tests: CodingTests): string[] | undefined {
+  if (tests.program === JS_SANDBOX_PROGRAM) {
+    const code = extractFencedCode(modelSolution, ["js", "javascript", "mjs", "cjs"]);
+    if (!code || !/\S/.test(code)) return undefined;
+    const outcome = runSandboxedJsSync({ answer: code, tests });
+    if (outcome.status === "passed") return undefined;
+    const detail = outcome.message || outcome.stderr.trim() || outcome.stdout.trim() || `exit ${outcome.exitCode}`;
+    return [`Model solution failed pose-time sandbox verification: ${detail.slice(0, 400)}`];
+  }
+  if (tests.program === CPP_RUNNER_PROGRAM) {
+    let spec;
+    try {
+      spec = parseCppTestSpec(tests.code);
+    } catch (err) {
+      return [`Invalid cpp-runner test specification: ${errorMessage(err)}`];
+    }
+    if (!detectCppCompiler(isCStandard(spec.standard)).available) return undefined;
+    const code = extractFencedCode(modelSolution, ["cpp", "c++", "cc", "cxx", "c"]);
+    if (!code || !/\S/.test(code)) {
+      return ["C++ modelSolution must contain a fenced code block (```cpp ... ```) so it can be verified at pose time."];
+    }
+    const outcome = runCppTestsSync({
+      answer: code,
+      rawSpec: tests.code,
+      env: sanitizedRunnerEnv(process.env) as NodeJS.ProcessEnv,
+    });
+    if (outcome.status === "passed") return undefined;
+    const detail = outcome.stderr.trim() || outcome.stdout.trim() || outcome.message || `exit ${outcome.exitCode}`;
+    return [`C++ model solution failed pose-time verification: ${detail.slice(0, 500)}`];
+  }
+  return undefined;
+}
+
+/** Run the teacher's process recipe verbatim, or route js-sandbox / cpp-runner recipes to built-in runners. */
 export async function runTests({ dataDirectory, questionId, answer, tests, signal }: {
   dataDirectory: string;
   questionId: string;
@@ -305,6 +391,14 @@ export async function runTests({ dataDirectory, questionId, answer, tests, signa
   checkAbort(signal);
   if (tests.program === JS_SANDBOX_PROGRAM) {
     return runSandboxedJsSync({ answer, tests });
+  }
+  if (tests.program === CPP_RUNNER_PROGRAM) {
+    return await runCppTestsAsync({
+      answer,
+      rawSpec: tests.code,
+      env: sanitizedRunnerEnv(process.env) as NodeJS.ProcessEnv,
+      signal,
+    });
   }
   if (!questionId || questionId === "." || questionId === ".." || /[/\\\0]/u.test(questionId) || path.isAbsolute(questionId)) {
     throw new Error("questionId must be a single safe path segment");

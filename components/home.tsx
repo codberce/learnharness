@@ -113,10 +113,28 @@ export function Home({
 	const [readyFlashcards, setReadyFlashcards] = useState(0);
 	const [dailyQueueCount, setDailyQueueCount] = useState(0);
 	const [startingDaily, setStartingDaily] = useState(false);
+	const [folderScope, setFolderScope] = useState<{ folderIds: string[]; label: string | null }>({ folderIds: [], label: null });
+	const handleFolderScopeChange = useCallback((next: { folderIds: string[]; label: string | null }) => {
+		try {
+			if (next.folderIds.length > 0) sessionStorage.setItem("lh:active-folder-scope", JSON.stringify(next));
+			else sessionStorage.removeItem("lh:active-folder-scope");
+			window.dispatchEvent(new CustomEvent("lh:folder-scope-changed", { detail: next }));
+		} catch {}
+		setFolderScope((prev) =>
+			prev.label === next.label &&
+			prev.folderIds.length === next.folderIds.length &&
+			prev.folderIds.every((id, i) => id === next.folderIds[i])
+				? prev
+				: next,
+		);
+	}, []);
 
 	const refreshStudyQueue = useCallback(async () => {
 		try {
-			const res = await fetch("/api/epistemic", { cache: "no-store" });
+			const query = folderScope.folderIds.length > 0
+				? `?folderIds=${encodeURIComponent(folderScope.folderIds.join(","))}`
+				: "";
+			const res = await fetch(`/api/epistemic${query}`, { cache: "no-store" });
 			if (!res.ok) return;
 			const data = (await res.json()) as {
 				epistemic?: {
@@ -133,7 +151,7 @@ export function Home({
 		} catch {
 			// Quiet best-effort strip
 		}
-	}, []);
+	}, [folderScope.folderIds]);
 
 	useEffect(() => {
 		void refreshStudyQueue();
@@ -163,7 +181,10 @@ export function Home({
 			const res = await fetch("/api/practice/daily-queue", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ limit: 8 }),
+				body: JSON.stringify({
+					limit: 8,
+					...(folderScope.folderIds.length > 0 ? { folderIds: folderScope.folderIds, folderLabel: folderScope.label } : {}),
+				}),
 			});
 			const body = (await res.json().catch(() => ({}))) as { id?: string; resumed?: boolean };
 			if (res.ok && body.id) {
@@ -266,6 +287,7 @@ export function Home({
 				{rendering ? (
 					<GraphView
 						folderFilterSlot={folderFilterSlot}
+						onFolderScopeChange={handleFolderScopeChange}
 						chainSelectOpen={chainSelectOpen}
 						practiceSelection={pickedIds}
 						onPracticeSelectionChange={setPracticeProps}
@@ -322,7 +344,13 @@ export function Home({
 									className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-card/85 px-3 py-1 text-foreground/90 backdrop-blur-sm transition-colors hover:border-border hover:bg-accent disabled:opacity-50"
 								>
 									<DumbbellIcon className="size-3 text-primary" aria-hidden />
-									<span>{startingDaily ? "Starting practice…" : `Daily practice (${Math.min(dailyQueueCount, 8)})`}</span>
+									<span>
+										{startingDaily
+											? "Starting practice…"
+											: folderScope.label
+												? `Daily practice · ${folderScope.label} (${Math.min(dailyQueueCount, 8)})`
+												: `Daily practice (${Math.min(dailyQueueCount, 8)})`}
+									</span>
 								</button>
 							)}
 						</div>

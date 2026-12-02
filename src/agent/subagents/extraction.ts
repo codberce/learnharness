@@ -437,12 +437,14 @@ function composeExtractionInstructions(preamble: string, goal: string, selection
 // shared contracts: notes need not be a complete, argument-driven lesson.
 export const EXTRACTOR_INSTRUCTIONS = `${composeExtractionInstructions(
 	SESSION_PREAMBLE,
-	`THE GOAL: uncover the source's CORE IDEAS and show how everything derives from the foundations. The
-source teaches by arguing — ideas worked out from other ideas, down to a foundation the rest stands on.
-Your deliverable is twofold: the core ideas themselves, and the chains of reasoning that derive them.`,
-	`Extract the load-bearing ideas of the subject — what a reference on it would teach — not the full run
-of the discourse. An idea earns its place only when the source's arguments run through it — examples,
-notation glosses, and restatements that no argument needs are not core ideas.`,
+	`THE GOAL: uncover the source's CORE IDEAS and show how derived ideas rest on foundations. Where the
+source teaches by arguing, extract both the core ideas and the chains of reasoning that derive them.
+Where the source teaches non-deductive canonical knowledge (literary works, structural elements,
+historical events/causes/dates, biological definitions or mechanisms), extract those self-contained
+core facts as standalone propositions with "chains": [] rather than dropping them — never invent
+deductive chains where the link is merely narrative or chronological.`,
+	`Extract the load-bearing ideas of the subject — what a reference or exam review on it would teach —
+not conversational filler, notation glosses, or transient restatements.`,
 )}\n\n${SESSION_MESSAGE_ID_RULE}`;
 
 export const NOTES_EXTRACTOR_INSTRUCTIONS = composeExtractionInstructions(

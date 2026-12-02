@@ -8,6 +8,7 @@ import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteD
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
 import { DumbbellIcon, FolderPlusIcon, ListChecksIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { stashOpeningPrompt } from "@/components/opening-prompt";
+import { readStoredFolderScope } from "@/components/graph-folder-filter";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
@@ -597,7 +598,9 @@ function SessionsSidebar() {
 	const [dailyError, setDailyError] = useState<string | null>(null);
 	const refreshDailyCount = useCallback(async () => {
 		try {
-			const res = await fetch("/api/epistemic", { cache: "no-store" });
+			const scope = readStoredFolderScope();
+			const query = scope.folderIds.length > 0 ? `?folderIds=${encodeURIComponent(scope.folderIds.join(","))}` : "";
+			const res = await fetch(`/api/epistemic${query}`, { cache: "no-store" });
 			if (!res.ok) return;
 			const data = (await res.json()) as { epistemic?: { dailyQueue?: unknown[] } };
 			if (Array.isArray(data?.epistemic?.dailyQueue)) {
@@ -610,8 +613,13 @@ function SessionsSidebar() {
 	useEffect(() => {
 		void refreshDailyCount();
 		const onVis = () => { if (document.visibilityState === "visible") void refreshDailyCount(); };
+		const onScope = () => { void refreshDailyCount(); };
 		document.addEventListener("visibilitychange", onVis);
-		return () => document.removeEventListener("visibilitychange", onVis);
+		window.addEventListener("lh:folder-scope-changed", onScope);
+		return () => {
+			document.removeEventListener("visibilitychange", onVis);
+			window.removeEventListener("lh:folder-scope-changed", onScope);
+		};
 	}, [refreshDailyCount]);
 	useOptionalServerEvent("activity-changed", () => void refreshDailyCount());
 	useOptionalServerEvent("plugin-message", (ev) => {
@@ -626,10 +634,14 @@ function SessionsSidebar() {
 		setStartingDaily(true);
 		setDailyError(null);
 		try {
+			const activeScope = readStoredFolderScope();
 			const res = await fetch("/api/practice/daily-queue", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ limit: 8 }),
+				body: JSON.stringify({
+					limit: 8,
+					...(activeScope.folderIds.length > 0 ? { folderIds: activeScope.folderIds, folderLabel: activeScope.label ?? undefined } : {}),
+				}),
 			});
 			const body = (await res.json().catch(() => ({}))) as { id?: string; resumed?: boolean; error?: string };
 			if (res.ok && body.id) {

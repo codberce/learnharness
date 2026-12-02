@@ -1,7 +1,7 @@
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { ChatInputError } from "../core/input-events.ts";
 import { newMessageId, nativeAnswerContent, pendingPluginQuestionOf, pluginQuestionCallsOf, type LhMessage } from "../core/native-messages.ts";
-import { validatePluginSubmissionImages, type PluginSubmissionImages } from "../core/plugin-submissions.ts";
+import { extractEmbeddedImageDataUrls, validatePluginSubmissionImages, type PluginSubmissionImages } from "../core/plugin-submissions.ts";
 import {
 	samePluginQuestionOccurrence, validatePluginQuestionAnswer, clonePluginQuestionJson, freezePluginQuestionValue,
 	type PluginQuestionAnswer, type PluginQuestionCancellation, type PluginQuestionOccurrence,
@@ -32,11 +32,17 @@ export interface PluginQuestionDismissInput {
 	occurrence: PluginQuestionOccurrence;
 }
 
-function nativeResult(occurrence: PluginQuestionOccurrence, details: PluginQuestionAnswer | PluginQuestionCancellation, text: string): LhMessage {
+function nativeResult(
+	occurrence: PluginQuestionOccurrence,
+	details: PluginQuestionAnswer | PluginQuestionCancellation,
+	text: string,
+	overrideImages?: PluginSubmissionImages,
+): LhMessage {
+	const imgChannel = overrideImages ?? (details.kind === "plugin-question" ? details.images : undefined);
 	return {
 		id: newMessageId(), role: "toolResult", toolCallId: occurrence.toolCallId, toolName: occurrence.toolName,
 		lhQuestionOccurrence: occurrence, details: details as unknown as ToolResultMessage["details"],
-		content: nativeAnswerContent(text, details.kind === "plugin-question" ? details.images : undefined), isError: false, timestamp: Date.now(),
+		content: nativeAnswerContent(text, imgChannel), isError: false, timestamp: Date.now(),
 	} as LhMessage;
 }
 function requireCurrent(messages: readonly LhMessage[], input: { questionId?: string; occurrence: PluginQuestionOccurrence }): PluginQuestionSnapshot {
@@ -151,7 +157,15 @@ export function preparePluginQuestionSubmission(record: { id: string; messages: 
 			const outcome = requiresGrading(snapshot) ? gradingOutcome(grading) : undefined;
 			const envelope: PluginQuestionAnswer = { ...accepted,
 				...(outcome ? { grading: outcome } : {}), answeredAt: new Date().toISOString() };
-			return [nativeResult(snapshot.occurrence, envelope, JSON.stringify({ ...envelope, images: undefined }))];
+			const embedded = extractEmbeddedImageDataUrls(envelope.answer);
+			const contentImages: PluginSubmissionImages | undefined = embedded.images.length > 0
+				? {
+					...envelope.images,
+					answer: [...(envelope.images?.answer ?? []), ...embedded.images],
+				}
+				: envelope.images;
+			const textPayload = JSON.stringify({ ...envelope, answer: embedded.sanitized, images: undefined });
+			return [nativeResult(snapshot.occurrence, envelope, textPayload, contentImages)];
 		},
 	};
 }

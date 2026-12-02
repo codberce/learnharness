@@ -49,6 +49,7 @@ function openIndex(dbPath = PATHS.indexDb, createIfMissing = true): DatabaseSync
 				title TEXT NOT NULL,
 				kind TEXT NOT NULL,
 				daily INTEGER NOT NULL DEFAULT 0,
+				daily_scope TEXT,
 				created_at TEXT NOT NULL,
 				updated_at TEXT NOT NULL,
 				message_count INTEGER NOT NULL,
@@ -85,6 +86,9 @@ function openIndex(dbPath = PATHS.indexDb, createIfMissing = true): DatabaseSync
 		const chatCols = db.prepare(`PRAGMA table_info(chat_index)`).all() as Array<{ name: string }>;
 		if (!chatCols.some((c) => c.name === "daily")) {
 			db.exec(`ALTER TABLE chat_index ADD COLUMN daily INTEGER NOT NULL DEFAULT 0`);
+		}
+		if (!chatCols.some((c) => c.name === "daily_scope")) {
+			db.exec(`ALTER TABLE chat_index ADD COLUMN daily_scope TEXT`);
 		}
 		handles().set(resolved, { db, dbPath: resolved });
 		return db;
@@ -146,12 +150,13 @@ export function indexChatRecord(record: ChatRecord, mtimeMs: number, dbPath = PA
 	try {
 		const summary = deriveChatSummary(record);
 		db.prepare(`
-			INSERT INTO chat_index (id, title, kind, daily, created_at, updated_at, message_count, phase, pending_question, pending_problem, mtime_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO chat_index (id, title, kind, daily, daily_scope, created_at, updated_at, message_count, phase, pending_question, pending_problem, mtime_ms)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				title = excluded.title,
 				kind = excluded.kind,
 				daily = excluded.daily,
+				daily_scope = excluded.daily_scope,
 				created_at = excluded.created_at,
 				updated_at = excluded.updated_at,
 				message_count = excluded.message_count,
@@ -164,6 +169,7 @@ export function indexChatRecord(record: ChatRecord, mtimeMs: number, dbPath = PA
 			summary.title,
 			summary.kind,
 			summary.daily ? 1 : 0,
+			summary.dailyScope ?? null,
 			summary.createdAt,
 			summary.updatedAt,
 			summary.messageCount,
@@ -245,7 +251,7 @@ export function listChatsIndexed(
 		}
 
 		const result = db.prepare(`
-			SELECT id, title, kind, daily, created_at, updated_at, message_count, phase, pending_question, pending_problem
+			SELECT id, title, kind, daily, daily_scope, created_at, updated_at, message_count, phase, pending_question, pending_problem
 			FROM chat_index
 			ORDER BY updated_at DESC
 		`).all() as Array<{
@@ -253,6 +259,7 @@ export function listChatsIndexed(
 			title: string;
 			kind: string;
 			daily: number;
+			daily_scope: string | null;
 			created_at: string;
 			updated_at: string;
 			message_count: number;
@@ -266,6 +273,7 @@ export function listChatsIndexed(
 			title: r.title,
 			kind: r.kind as ChatSummary["kind"],
 			...(r.daily === 1 ? { daily: true } : {}),
+			...(r.daily_scope ? { dailyScope: r.daily_scope } : {}),
 			createdAt: r.created_at,
 			updatedAt: r.updated_at,
 			messageCount: r.message_count,

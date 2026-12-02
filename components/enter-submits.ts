@@ -34,11 +34,45 @@
  * never checks answer validity, only focus honesty.
  */
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
 import { isTypingSurface } from "@/src/core";
+
+const ENTER_SUBMITS_THINKING_KEY = "lh:enter-submits-thinking";
+
+/** Read & subscribe to `general.enterSubmitsThinking` (default false: Enter inserts
+ *  a newline in multi-line thinking / essay fields; Mod+Enter submits). */
+export function useEnterSubmitsThinking(): boolean {
+	const [enabled, setEnabled] = useState(false);
+	useEffect(() => {
+		let fromStorage = false;
+		try {
+			const v = window.localStorage.getItem(ENTER_SUBMITS_THINKING_KEY);
+			if (v !== null) {
+				setEnabled(v === "1");
+				fromStorage = true;
+			}
+		} catch {}
+		if (!fromStorage && typeof fetch === "function") {
+			fetch("/api/settings", { cache: "no-store" })
+				.then((r) => (r.ok ? (r.json() as Promise<{ settings?: { general?: { enterSubmitsThinking?: boolean } }; effective?: { general?: { enterSubmitsThinking?: boolean } } }>) : null))
+				.then((data) => {
+					const val = data?.settings?.general?.enterSubmitsThinking ?? data?.effective?.general?.enterSubmitsThinking;
+					if (typeof val === "boolean") setEnabled(val);
+				})
+				.catch(() => {});
+		}
+		const onChange = (ev: Event) => {
+			const detail = (ev as CustomEvent<boolean>).detail;
+			if (typeof detail === "boolean") setEnabled(detail);
+		};
+		window.addEventListener("lh:enter-submits-thinking-changed", onChange);
+		return () => window.removeEventListener("lh:enter-submits-thinking-changed", onChange);
+	}, []);
+	return enabled;
+}
 
 /** Overlay roots whose buttons keep native Enter (hand-rolled menus mark
  *  themselves data-lh-menu; Radix poppers/dialogs carry their own attrs). */

@@ -71,6 +71,30 @@ function reviewDue(now, days, dayStart) {
   return +date;
 }
 
+function parseExamDateMs(examDate) {
+  if (typeof examDate !== 'string' || !examDate.trim()) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(examDate.trim());
+  if (!m) return null;
+  const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
+  const d = new Date(year, month - 1, day, 8, 0, 0, 0);
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return null;
+  return +d;
+}
+
+function effectiveMaxInterval(now, options) {
+  let maxDays = options.maximumInterval ?? 36500;
+  if (options.examDateMs != null && Number.isFinite(now)) {
+    const daysUntil = Math.floor((options.examDateMs - now) / DAY);
+    if (daysUntil > 2) {
+      // Never schedule past exam day; leave at least a 2-day pre-exam review window.
+      maxDays = Math.min(maxDays, Math.max(1, daysUntil - 2));
+    } else if (daysUntil >= 1) {
+      maxDays = Math.min(maxDays, 1);
+    }
+  }
+  return clamp(Math.floor(maxDays), 1, 36500);
+}
+
 function settingsFor(settings) {
   const retention = settings.retention ?? 0.9;
   if (!Number.isFinite(retention) || retention <= 0 || retention > 1) {
@@ -85,10 +109,14 @@ function settingsFor(settings) {
   }
   const dayStart = settings.dayStart ?? 4;
   dayBounds(0, dayStart);
+  const maximumInterval = Number.isInteger(settings.maximumInterval) && settings.maximumInterval >= 1
+    ? clamp(settings.maximumInterval, 1, 36500)
+    : 36500;
+  const examDateMs = parseExamDateMs(settings.examDate);
   const w = resolveWeights(settings.weights);
   const { decay, factor } = decayAndFactor(w);
   return {
-    learningSteps, relearningSteps, dayStart, w, decay, factor,
+    learningSteps, relearningSteps, dayStart, maximumInterval, examDateMs, w, decay, factor,
     modifier: round8((Math.pow(retention, 1 / decay) - 1) / factor),
   };
 }
@@ -129,8 +157,9 @@ function reviewStability(schedule, rating, elapsed, w = W, decay = DECAY, factor
     (Math.exp((1 - r) * w[10]) - 1) * hard * easy), 0.001, 36500));
 }
 
-function interval(stability, settings) {
-  return clamp(Math.round(stability * settings.modifier), 1, 36500);
+function interval(stability, settings, now = Date.now()) {
+  const cap = effectiveMaxInterval(now, settings);
+  return clamp(Math.round(stability * settings.modifier), 1, cap);
 }
 
 // Reference BasicLearningStepsStrategy, using numeric minutes rather than strings.
@@ -159,19 +188,20 @@ function applySteps(next, previous, rating, now, settings) {
   } else {
     next.learning_steps = 0;
     next.state = 2;
-    next.scheduled_days = interval(next.stability, settings);
+    next.scheduled_days = interval(next.stability, settings, now);
     next.due = reviewDue(now, next.scheduled_days, settings.dayStart);
   }
 }
 
-function applyFuzz(days, random = Math.random) {
-  if (!Number.isFinite(days) || days < 3) return days;
+function applyFuzz(days, random = Math.random, maxInterval = 36500) {
+  if (!Number.isFinite(days) || days < 3) return Math.min(days, maxInterval);
   let delta;
   if (days < 7) delta = 1;
   else if (days < 30) delta = Math.max(2, Math.round(days * 0.05));
   else delta = Math.max(3, Math.round(days * 0.04));
   const min = Math.max(2, days - delta);
-  const max = Math.min(36500, days + delta);
+  const max = Math.min(maxInterval, days + delta);
+  if (max < min) return max;
   return min + Math.floor(random() * (max - min + 1));
 }
 
@@ -207,22 +237,27 @@ function rate(schedule, rating, now = Date.now(), settings = {}, random = Math.r
     next.stability = schedule.state === 2
       ? reviewStability(schedule, rating, elapsed, w, decay, factor) : shortStability(schedule.stability, rating, w);
   }
+  const hasCap = options.maximumInterval < 36500 || options.examDateMs != null;
+  const cap = effectiveMaxInterval(now, options);
   if (schedule.state !== 2 || rating === 1) {
     if (schedule.state === 2) next.lapses += 1;
     applySteps(next, schedule, rating, now, options);
     if (next.state === 2 && settings.fuzz === true) {
-      next.scheduled_days = applyFuzz(next.scheduled_days, random);
+      next.scheduled_days = applyFuzz(next.scheduled_days, random, cap);
       next.due = reviewDue(now, next.scheduled_days, options.dayStart);
     }
   } else {
-    // Compute all passing intervals together to preserve the reference ordering.
-    const hard = Math.min(interval(reviewStability(schedule, 2, elapsed, w, decay, factor), options),
-      interval(reviewStability(schedule, 3, elapsed, w, decay, factor), options));
-    const good = Math.max(interval(reviewStability(schedule, 3, elapsed, w, decay, factor), options), hard + 1);
-    const easy = Math.max(interval(reviewStability(schedule, 4, elapsed, w, decay, factor), options), good + 1);
+    // Compute all passing intervals together to preserve the reference ordering;
+    // clamp strictly when an explicit maximumInterval or examDate cap is configured.
+    const hard = Math.min(interval(reviewStability(schedule, 2, elapsed, w, decay, factor), options, now),
+      interval(reviewStability(schedule, 3, elapsed, w, decay, factor), options, now));
+    const rawGood = Math.max(interval(reviewStability(schedule, 3, elapsed, w, decay, factor), options, now), hard + 1);
+    const rawEasy = Math.max(interval(reviewStability(schedule, 4, elapsed, w, decay, factor), options, now), rawGood + 1);
+    const good = hasCap ? Math.min(cap, rawGood) : rawGood;
+    const easy = hasCap ? Math.min(cap, rawEasy) : rawEasy;
     let scheduledDays = { 2: hard, 3: good, 4: easy }[rating];
-    if (settings.fuzz === true) scheduledDays = applyFuzz(scheduledDays, random);
-    next.scheduled_days = scheduledDays;
+    if (settings.fuzz === true) scheduledDays = applyFuzz(scheduledDays, random, cap);
+    next.scheduled_days = hasCap ? Math.min(cap, scheduledDays) : scheduledDays;
     next.state = 2;
     next.learning_steps = 0;
     next.due = reviewDue(now, next.scheduled_days, options.dayStart);
