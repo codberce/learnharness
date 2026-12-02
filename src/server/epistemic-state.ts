@@ -100,7 +100,7 @@ function readFlashcardsRaw(): { file: string; data: RawFlashcardsFile } | null {
 	const file = locateFlashcardsFile();
 	if (!file) return null;
 	try {
-		const data = JSON.parse(fs.readFileSync(file, "utf-8")) as RawFlashcardsFile;
+		const data = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ file, "utf-8")) as RawFlashcardsFile;
 		if (!data || typeof data !== "object" || !data.propositions) return null;
 		return { file, data };
 	} catch {

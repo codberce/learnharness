@@ -73,14 +73,14 @@ export function syllabusReadTools(ctx: SyllabusToolContext = {}): Record<string,
 			execute: serverExecute("syllabus_status", syllabusStatusInput, async ({ file, folder }): Promise<string> => {
 				const dir = ctx.syllabiDir ?? resolveSyllabiDir();
 				if (!file) {
-					if (!fs.existsSync(dir)) {
+					if (!fs.existsSync(/* turbopackIgnore: true */ dir)) {
 						return `No syllabi directory found yet at ${dir}. The learner can place Markdown checklists (e.g. matematica.md, romana.md, informatica.md) there.`;
 					}
-					const files = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".md")).sort();
+					const files = fs.readdirSync(/* turbopackIgnore: true */ dir).filter((f) => f.toLowerCase().endsWith(".md")).sort();
 					if (files.length === 0) return `No .md syllabus files found in ${dir}.`;
 					const lines = files.map((f) => {
 						try {
-							const items = parseSyllabusMarkdown(fs.readFileSync(path.join(dir, f), "utf8"));
+							const items = parseSyllabusMarkdown(fs.readFileSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ dir, f), "utf8"));
 							const checked = items.filter((i) => i.checked).length;
 							const pct = items.length ? Math.round((checked / items.length) * 100) : 0;
 							return `- **${f}**: ${checked}/${items.length} checked (${pct}%)`;
@@ -93,9 +93,9 @@ export function syllabusReadTools(ctx: SyllabusToolContext = {}): Record<string,
 
 				const target = safeSyllabusPath(dir, file);
 				if (!target) return `Invalid syllabus filename "${file}". Use a plain .md filename inside ~/LearnHarness/syllabi/.`;
-				if (!fs.existsSync(target)) return `Syllabus file not found: ${path.basename(target)} (in ${dir}).`;
+				if (!fs.existsSync(/* turbopackIgnore: true */ target)) return `Syllabus file not found: ${path.basename(target)} (in ${dir}).`;
 
-				const md = fs.readFileSync(target, "utf8");
+				const md = fs.readFileSync(/* turbopackIgnore: true */ target, "utf8");
 				const items = parseSyllabusMarkdown(md);
 				if (items.length === 0) return `${path.basename(target)} contains no Markdown checklist items (- [ ] / - [x]).`;
 
@@ -155,8 +155,8 @@ export function syllabusTools(ctx: SyllabusToolContext = {}): Record<string, Age
 				const target = safeSyllabusPath(dir, file);
 				if (!target) return `Invalid syllabus filename "${file}". Use a plain .md filename inside ~/LearnHarness/syllabi/.`;
 
-				const exists = fs.existsSync(target);
-				const baseContent = exists ? fs.readFileSync(target, "utf8") : `# ${path.basename(target, ".md")}\n`;
+				const exists = fs.existsSync(/* turbopackIgnore: true */ target);
+				const baseContent = exists ? fs.readFileSync(/* turbopackIgnore: true */ target, "utf8") : `# ${path.basename(target, ".md")}\n`;
 
 				if (Array.isArray(addTopics) && addTopics.length > 0) {
 					fs.mkdirSync(dir, { recursive: true });
