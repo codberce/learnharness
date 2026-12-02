@@ -1,6 +1,6 @@
 # Question principles — what a teach-phase check must be
 
-These govern `type: "check"` questions (and explain). Predictions have their own doctrine — the predict/check cycle file — and deliberately violate the first two principles: they are about the untaught next step, and guessing IS the point.
+These govern `type: "check"` questions (and explain). Predictions (`type: "predict"`) follow the derivability-gated cycle in `28-predictions.md`: they are used only when the learner can genuinely reason or hypothesize toward the next step from what is already established, and skipped on declarative or unintroduced facts.
 
 Every check exists to answer one question: did the idea actually **take** — not whether he can read it back. The principles:
 

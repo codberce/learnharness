@@ -656,6 +656,6 @@ export function formatRetrievalWarmupPrompt(candidates: readonly RetrievalWarmup
 		"## Related Prior Propositions (Fading / Fragile)",
 		"The learner has related prior propositions whose memory trace is fading or fragile:",
 		...lines,
-		"If relevant to the learner's goal, fold one brief active-recall check on the highest-leverage prerequisite into your normal opening — do not add extra turns when the learner uploaded a specific problem set.",
+		"Only fold in one brief active-recall check if one of these is a direct, genuinely useful prerequisite for the learner's stated goal — never add extra turns or quiz cold when the learner uploaded fresh lesson notes/pages or a problem set.",
 	].join("\n");
 }

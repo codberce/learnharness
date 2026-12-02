@@ -53,13 +53,17 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 			label: "probe_done",
 			description:
 				"Conclude the probing phase and hand off to the teaching phase. Call this ONCE, when the learner's " +
-				"goal is clear and the evidence about their understanding is sufficient to choose a starting point and " +
-				"plan a path. A topic request alone isn't that evidence. The input IS the learner assessment: for the " +
+				"goal is clear and the starting point is known — either from diagnostic evidence (probing deductive " +
+				"prerequisites or checking prior graph/session coverage) OR immediately with zero blind quiz questions " +
+				"when the learner uploaded fresh lesson notes/pages to learn, requested unfamiliar declarative/factual " +
+				"material with no prior graph evidence, opened with a problem set/exam paper, is continuing from known " +
+				"graph history, or explicitly asked to start teaching. The input IS the learner assessment: for the " +
 				"strands the lesson depends on, report what the learner can reason from, how they connect the ideas, " +
-				"where their reasoning ran out, and what still needs checking. Report bounds supported by the evidence; " +
-				"don't force a miss once the learner has demonstrated what the lesson needs. The assessment streams to the learner live and " +
-				"becomes the handoff artifact the teacher plans from. Refused while a question is still open, and after " +
-				"the probe is already concluded. After it succeeds, say your closing sentence and end your turn.",
+				"where their reasoning ran out, and what is starting fresh / untested. Report bounds supported by the " +
+				"evidence; don't force a miss once the learner has demonstrated what the lesson needs. The assessment " +
+				"streams to the learner live and becomes the handoff artifact the teacher plans from. Refused while a " +
+				"question is still open, and after the probe is already concluded. After it succeeds, say your closing " +
+				"sentence and end your turn.",
 			// The core-owned schema (contracts/probe.ts) — the SAME schema the UI
 			// parse seam (tool-parts.ts) runs, so boundary-valid ⇔ consumer-parseable.
 			parameters: probeDoneInputSchema,

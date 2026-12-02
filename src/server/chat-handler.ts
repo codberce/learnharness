@@ -775,9 +775,11 @@ export async function handleChatInput(
 				: Array.isArray(first.content)
 					? first.content.filter((b) => b.type === "text").map((b) => b.text).join(" ")
 					: "";
-			// Skip warmup when the opening message is purely file paths / uploaded problem photos.
+			const hasImageAttachment = Array.isArray(first.content) && first.content.some((b) => b.type === "image");
+			// Skip opening warmup injection when the learner uploaded images (lesson notes / problem photos)
+			// or when the opening message is purely file paths.
 			const proseOnly = topicText.replace(/`[^`]+`/g, " ").trim();
-			if (proseOnly.length >= 6) {
+			if (!hasImageAttachment && proseOnly.length >= 6) {
 				try {
 					const snap = loadSnapshot();
 					const candidates = selectRetrievalWarmupCandidates(proseOnly, snap.epistemic, getGraph(stores.graphStore).nodes, 3);

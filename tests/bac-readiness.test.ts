@@ -413,4 +413,33 @@ describe("Romanian Bac & Exam Readiness Upgrades", () => {
 		assert.equal(roLine.slice(hits2[0]!.start, hits2[0]!.end), "știința");
 		assert.ok((fuzzyScore("luceafarul romana", "Luceafărul — Română Bac") ?? -1) > 0);
 	});
+
+	it("gates probing on evidence/derivability, skips blind predictions on declarative notes, and auto-starts bounded lesson material", async () => {
+		const { composeInstructions } = await import("../src/agent/teacher-agent.ts");
+		const { probeDoneTool } = await import("../src/agent/tools/probe.ts");
+		const { formatRetrievalWarmupPrompt } = await import("../src/core/epistemic-state.ts");
+
+		const proberPrompt = composeInstructions("prober");
+		assert.match(proberPrompt, /Never quiz the learner blind on untaught declarative material/i);
+		assert.match(proberPrompt, /Fresh lesson notes & declarative-material fast path/i);
+		assert.match(proberPrompt, /Continuation fast path/i);
+
+		const probeTools = probeDoneTool({ chatId: "c1", chatStore: {} as never, deliver: () => {} });
+		const probeDone = probeTools.probe_done;
+		assert.ok(probeDone);
+		assert.doesNotMatch(probeDone.description, /A topic request alone isn't that evidence/i);
+		assert.match(probeDone.description, /fresh lesson notes\/pages/i);
+
+		const teacherPrompt = composeInstructions("teacher");
+		assert.match(teacherPrompt, /Bounded material & direct continuations \(zero dead turns\)/i);
+		assert.match(teacherPrompt, /The Derivability Gate \(strict\)/i);
+		assert.match(teacherPrompt, /Skip `predict` completely on declarative/i);
+		assert.match(teacherPrompt, /high-retention declarative loop/i);
+
+		const warmup = formatRetrievalWarmupPrompt([
+			{ nodeId: "n1", name: "Test", statement: "Stmt", status: "fragile", retrievability: 0.4, downstreamCount: 1 },
+		]);
+		assert.ok(warmup);
+		assert.match(warmup, /never add extra turns or quiz cold when the learner uploaded fresh lesson notes\/pages/i);
+	});
 });
