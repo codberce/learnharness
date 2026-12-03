@@ -118,3 +118,5 @@ export * from "./vault-export.ts";
 export * from "./word-count.ts";
 export * from "./exam-log.ts";
 export * from "./syllabus.ts";
+export * from "./inline-visuals.ts";
+export * from "./exercises.ts";

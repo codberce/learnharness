@@ -26,6 +26,8 @@ import { jobTools, type JobToolContext } from "./jobs.ts";
 import { practiceGraphTools, type GraphToolContext } from "./graph.ts";
 import { examLogTools, type ExamLogToolContext } from "./exam-log.ts";
 import { syllabusTools, type SyllabusToolContext } from "./syllabus.ts";
+import { derivationExerciseTool } from "./derivation.ts";
+import { interactiveExerciseTools } from "./exercises.ts";
 import { activeProblemOf } from "../../core/native-messages.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { concludeResult, invalidInputResult, problemResult } from "../tool-execute.ts";
@@ -49,6 +51,8 @@ export interface PracticeToolContext {
 	jobs?: JobToolContext;
 	examLog?: ExamLogToolContext;
 	syllabus?: SyllabusToolContext;
+	/** Opt-in interactive exercise cards (cloze, match, critique, sequence) for live Practice sessions. */
+	exercises?: boolean;
 }
 
 /** TURN-SCOPED GATE STATE (the BKT incident, 2026-10-05): the gates used
@@ -226,5 +230,6 @@ export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = cre
 		...(ctx.graph ? practiceGraphTools(ctx.graph) : {}),
 		...(ctx.examLog ? examLogTools(ctx.examLog) : {}),
 		...(ctx.syllabus ? syllabusTools(ctx.syllabus) : {}),
+		...(ctx.exercises ? { derivation_exercise: derivationExerciseTool, ...interactiveExerciseTools() } : {}),
 	});
 }

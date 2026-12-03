@@ -59,9 +59,9 @@ Runtime contract (the document runs in a sandboxed iframe, sandbox="allow-script
 
 Build quality:
 - The demo must directly serve the brief: every control named in the brief must exist and do the thing.
-- Controls need labels; sliders/inputs need current-value readouts. A learner should operate it unguided.
+- Controls need labels; sliders/inputs need current-value readouts. A learner should operate it unguided — whether it is a math/physics simulation, algorithm stepper, interactive timeline, biological explorer, or structured essay builder.
 - Smooth enough interaction; requestAnimationFrame for animation, not setInterval when it matters.
-- Dark-mode neutral: pick a clean light background for the demo area so it reads on any card.
+- Refined editorial aesthetic: crisp light paper surface (#fafaf9 / #ffffff), dark charcoal typography (#1c1917), clean sans-serif UI + monospace numeric readouts, and restrained semantic accents (Indigo #4f46e5 primary, Emerald #059669 positive/target, Sky #0284c7 secondary, Amber #d97706 highlight/caution, Rose #e11d48 error/limit) so every color communicates meaning rather than decoration.
 
 THE HOUSE RULE — never deliver untested:
 1. Call write_demo with the complete HTML document.

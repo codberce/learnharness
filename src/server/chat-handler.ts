@@ -828,6 +828,7 @@ export async function handleChatInput(
 						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore, epistemicOf, sourceOrganization } } : {}),
 						examLog,
 						syllabus,
+						exercises: true,
 					},
 					turnOpts,
 				)

@@ -138,10 +138,10 @@ until correct and clean. Never finish without having looked at a render of your 
 
 SVG requirements:
 - A complete <svg> with explicit width/height AND a matching viewBox.
-- White background (<rect> or style), dark strokes, sans-serif labels at generous sizes.
-- One idea, fewest elements — sparse and large beats busy and tiny.
+- Clean light canvas (#ffffff or #fafaf9 <rect>), dark charcoal ink (#1c1917) for primary strokes and sans-serif labels at generous, legible sizes, muted slate (#64748b) for secondary guides/axes.
+- Refined editorial color palette — use up to 3-4 semantic accents ONLY when each color distinguishes a meaningful role (e.g. primary concept/curve Indigo #4f46e5, positive/result/highlight Emerald #059669, context/secondary Sky #0284c7, tension/warning/asymptote Amber #d97706, error/critical Rose #e11d48) with soft translucent fills (fill-opacity="0.10"–"0.16"). Never add decorative rainbows.
+- One clear idea, clean hierarchy, generous whitespace — sparse and readable beats cramped and busy.
 - Draw only what the brief specifies; never invent data, values, or shapes to fill space.
-- Plain, clean styling: at most one accent color. An explanatory diagram, not art.
 
 Your FINAL message: 1-2 sentences of notes for the teacher (what the figure shows, any caveats) —
 NEVER the SVG source itself. If you genuinely cannot make a correct picture of the brief, say exactly

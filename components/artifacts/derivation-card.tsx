@@ -79,8 +79,8 @@ export function DerivationBuilderCard({
 		<div data-testid="derivation-builder" className="my-2 rounded-xl border bg-card p-4 text-card-foreground shadow-xs">
 			<div className="flex items-start justify-between gap-2">
 				<div>
-					<div className="text-[10px] font-semibold uppercase tracking-wider text-primary">
-						Proof / Derivation Builder
+					<div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--lh-tone-indigo)" }}>
+						Sequence / Derivation Builder
 					</div>
 					<h3 className="text-sm font-semibold">{exercise.title}</h3>
 					<div className="mt-0.5 flex items-baseline gap-1 text-xs text-muted-foreground">

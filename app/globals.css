@@ -74,6 +74,14 @@
 	--lh-error: #ef4444;
 	--lh-success: #22c55e;
 	--lh-warning: #f59e0b;
+	/* Refined editorial teaching palette (semantic callouts, inline visuals,
+	   section rhythm). Muted enough for hours of dark/light reading while
+	   making structural roles instantly scannable. */
+	--lh-tone-indigo: #818cf8;
+	--lh-tone-emerald: #34d399;
+	--lh-tone-sky: #38bdf8;
+	--lh-tone-amber: #fbbf24;
+	--lh-tone-rose: #fb7185;
 	/* THE READING SIZE = the ladder's 16px rung (--text-lg). Can't be
 	   var()-linked: @theme inline inlines literals into utilities without
 	   emitting runtime vars — so this is the one documented duplication:
@@ -91,6 +99,11 @@
    <html class="light">, and with equal specificity the later rule wins. */
 .light {
 	color-scheme: light;
+	--lh-tone-indigo: #4f46e5;
+	--lh-tone-emerald: #059669;
+	--lh-tone-sky: #0284c7;
+	--lh-tone-amber: #b45309;
+	--lh-tone-rose: #be123c;
 }
 
 /* CMU Serif bold (titles) — bundled local file, no CDN dependency. */
@@ -230,6 +243,35 @@ body {
    under .lh-prose and stay untouched. */
 .lh-prose :where(h1, h2, h3, h4, h5, h6) {
 	font-weight: var(--lh-heading-weight, 900);
+}
+[data-session-surface] .lh-prose :where(h2) {
+	border-left: 2.5px solid color-mix(in srgb, var(--lh-tone-indigo) 62%, transparent);
+	padding-left: 0.65rem;
+	margin-top: 1.5rem;
+}
+[data-session-surface] .lh-prose :where(h3) {
+	color: color-mix(in srgb, var(--foreground) 86%, var(--lh-tone-sky));
+}
+[data-session-surface] .lh-prose :where(hr) {
+	border-color: color-mix(in srgb, var(--border) 70%, transparent);
+	margin-block: 1.25rem;
+}
+
+/* Editorial semantic callouts — muted color rails + gentle tints tuned for
+   both dark and light themes. */
+[data-testid="md-callout"] {
+	--callout-tone: var(--lh-tone-indigo);
+	border-color: color-mix(in srgb, var(--callout-tone) 26%, var(--border));
+	border-left: 3px solid var(--callout-tone);
+	background: color-mix(in srgb, var(--callout-tone) 7%, transparent);
+}
+[data-testid="md-callout"][data-alert-kind="important"] { --callout-tone: var(--lh-tone-indigo); }
+[data-testid="md-callout"][data-alert-kind="tip"]       { --callout-tone: var(--lh-tone-emerald); }
+[data-testid="md-callout"][data-alert-kind="note"]      { --callout-tone: var(--lh-tone-sky); }
+[data-testid="md-callout"][data-alert-kind="warning"]   { --callout-tone: var(--lh-tone-amber); }
+[data-testid="md-callout"][data-alert-kind="caution"]   { --callout-tone: var(--lh-tone-rose); }
+[data-testid="md-callout-label"] {
+	color: var(--callout-tone);
 }
 
 /* lh-input (owner, typography round 2): lh-prose's 1.5 READING leading

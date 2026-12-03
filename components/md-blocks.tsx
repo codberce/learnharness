@@ -28,7 +28,7 @@
  */
 
 import { cloneElement, createContext, isValidElement, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { CheckIcon, CopyIcon, MaximizeIcon } from "lucide-react";
+import { AlertTriangleIcon, BookOpenIcon, CheckIcon, CopyIcon, LightbulbIcon, MaximizeIcon, ShieldAlertIcon, SparklesIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
 	CodeBlock,
@@ -44,6 +44,8 @@ import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { chartSize, useSessionMermaid } from "@/components/session-overlay";
 import { Hint } from "@/components/ui/hint";
 import { BUILTIN_MERMAID_LANGUAGE, PluginCodeBlock } from "@/components/plugin-renderers";
+import { InlineVisualBlock } from "@/components/inline-visuals";
+import { INLINE_VISUAL_LANGUAGES } from "@/src/core";
 
 /** Local rendering profile for host-mounted, display-only Markdown. Ordinary
  * transcript rendering (including SSR/static Streamdown) stays interactive. */
@@ -277,21 +279,30 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps) {
 			/>
 		</div>
 	);
+	if (INLINE_VISUAL_LANGUAGES.has(language)) {
+		return (
+			<InlineVisualBlock
+				language={language}
+				source={source}
+				incomplete={incomplete}
+				copySlot={!displayOnly ? <CopyCorner getText={() => source} label={`Copy ${language} source`} /> : undefined}
+				fallback={fallback}
+			/>
+		);
+	}
 	return displayOnly ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback} />;
 }
 
 // ─── Key-idea callouts (the Streamdown `blockquote` override) ────────────────
 
-/** GitHub-style alert markers — the syntax the models already know from a
- *  million READMEs. The PROMPT teaches only [!IMPORTANT] (one emphasis
- *  device, one meaning: load-bearing); the renderer accepts all five and
- *  boxes them identically — a stray [!NOTE] still meant "this deserves
- *  emphasis", and a literal marker line must never leak as text (owner
- *  design, callout round 2026-10-07). */
-const ALERT_MARKER_RE = /^\[!(note|tip|important|warning|caution)\][ \t]*(?:\n|$)/i;
+/** GitHub-style alert markers with optional custom titles:
+ *  `> [!IMPORTANT]`, `> [!TIP|Truc de Bac]`, `> [!NOTE|Citat comentat]`,
+ *  `> [!WARNING|Capcană]`, `> [!CAUTION]`. */
+const ALERT_MARKER_RE = /^\[!(note|tip|important|warning|caution)(?:\|([^\]\n]+))?\][ \t]*(?:\n|$)/i;
 
 export interface ParsedAlert {
 	kind: string;
+	title?: string;
 	/** The blockquote children with the marker line stripped — prose intact. */
 	children: ReactNode;
 }
@@ -324,6 +335,7 @@ export function parseAlertMarker(children: ReactNode): ParsedAlert | null {
 	const match = ALERT_MARKER_RE.exec(lead);
 	if (!match) return null;
 	const kind = match[1]!.toLowerCase();
+	const customTitle = match[2]?.trim() || undefined;
 	const stripped = lead.slice(match[0].length);
 	// Rebuild the paragraph without the marker line; drop it entirely when
 	// the marker stood alone (nothing but the marker text in the paragraph).
@@ -336,25 +348,27 @@ export function parseAlertMarker(children: ReactNode): ParsedAlert | null {
 			// the hard-break <br> that ended the marker line is now leading junk
 			while (rest.length && (rest[0] === null || (isValidElement(rest[0]) && markdownTag(rest[0]) === "br"))) rest = rest.slice(1);
 		}
-		rebuiltPara = cloneElement(para, {}, ...rest);
+		rebuiltPara = cloneElement(para, { key: para.key ?? "callout-lead" }, ...rest);
 	}
 	const leadIdx = list.indexOf(para);
 	const restChildren = [...list.slice(0, leadIdx), ...(rebuiltPara ? [rebuiltPara] : []), ...list.slice(leadIdx + 1)];
-	return { kind, children: restChildren };
+	return { kind, ...(customTitle ? { title: customTitle } : {}), children: restChildren };
 }
 
-/** The key-idea callout (owner rulings, 2026-10-07): SHARP corners, a white
- *  stroke, NO background, NO label, NO icon — just the outline. The box
- *  hugs its text (width: fit-content, capped at the column) instead of
- *  stretching full-width into empty space. */
+const ALERT_META: Record<string, { label: string; Icon: typeof SparklesIcon }> = {
+	important: { label: "Key Idea", Icon: SparklesIcon },
+	tip: { label: "Tip & Intuition", Icon: LightbulbIcon },
+	note: { label: "Note & Context", Icon: BookOpenIcon },
+	warning: { label: "Watch Out", Icon: AlertTriangleIcon },
+	caution: { label: "Critical", Icon: ShieldAlertIcon },
+};
+
+/** Editorial semantic callout block: muted theme-aware left accent rail, soft
+ *  background tint, clean micro-label + icon, hugging content cleanly. */
 export function MarkdownBlockquote(props: ComponentProps<"blockquote"> & ExtraProps) {
 	const { children, node, ...rest } = props;
 	const alert = parseAlertMarker(children);
 	if (!alert) {
-		// Plain quote — Streamdown's own styling, restored by hand: overriding
-		// `blockquote` displaced its styled component (the classes below are
-		// its verbatim defaults), and bare <blockquote> rendered unstyled
-		// (owner report, 2026-10-07).
 		return (
 			<blockquote
 				{...rest}
@@ -365,13 +379,25 @@ export function MarkdownBlockquote(props: ComponentProps<"blockquote"> & ExtraPr
 			</blockquote>
 		);
 	}
+	const meta = ALERT_META[alert.kind] ?? ALERT_META.important!;
+	const Icon = meta.Icon;
+	const label = alert.title ?? meta.label;
 	return (
 		<div
 			data-testid="md-callout"
 			data-alert-kind={alert.kind}
-			className="my-4 w-fit max-w-full border border-line-strong px-4 py-3 [&> :first-child]:mt-0 [&> :last-child]:mb-0"
+			className="my-4 w-fit max-w-full rounded-r-lg border px-4 py-3 [&> :last-child]:mb-0"
 		>
-			{alert.children}
+			<div
+				data-testid="md-callout-label"
+				className="mb-1.5 flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider"
+			>
+				<Icon className="size-3.5 shrink-0" aria-hidden />
+				<span>{label}</span>
+			</div>
+			<div className="[&> :first-child]:mt-0 [&> :last-child]:mb-0">
+				{alert.children}
+			</div>
 		</div>
 	);
 }

@@ -17,14 +17,16 @@ const derivationExerciseInput = Type.Object({
 	correctOrder: Type.Array(Type.String({ minLength: 1 }), { minItems: 2, description: "Canonical ordered list of valid step IDs." }),
 });
 
-/** Interactive Proof / Derivation Builder tool (v0.8): renders an interactive
- *  step-ordering card in the lesson where the learner assembles the proof. */
+/** Interactive Sequence / Derivation Builder tool: renders an interactive
+ *  step-ordering card for math proofs, essay blueprints, historical causality
+ *  chains, or biological/algorithmic processes. */
 export const derivationExerciseTool: AgentTool<typeof derivationExerciseInput> = {
 	name: "derivation_exercise",
 	label: "derivation_exercise",
 	description:
-		"Present an interactive step-by-step Proof / Derivation Builder card. Provide shuffled logical steps " +
-		"(plus optional distractors) and their canonical correctOrder so the learner assembles and verifies the derivation.",
+		"Present an interactive Sequence / Derivation Builder card. Provide shuffled logical steps " +
+		"(plus optional distractors) and their canonical correctOrder so the learner assembles and verifies " +
+		"a proof, essay architecture, historical causal chain, or biological/algorithmic process.",
 	parameters: derivationExerciseInput,
 	execute: serverExecute("derivation_exercise", derivationExerciseInput, async (input): Promise<DerivationExercise> => {
 		const validIds = new Set(input.steps.filter((s) => !s.distractor).map((s) => s.id));

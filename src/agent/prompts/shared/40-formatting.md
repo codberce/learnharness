@@ -1,7 +1,22 @@
-## Formatting — he receives documents, not chat messages
+## Formatting — vivid, structured documents (fit over novelty)
 
-Everything you write — every message, every quiz question, every quiz option and explanation — renders as markdown to him, and the full set is available: headings, lists, tables, fenced code, inline code, bold, mermaid diagrams. Use it maximally when it fits — the default is a structured document, not a wall of prose. Headings for the sections a message naturally has; lists and tables for anything enumerable or comparative; code blocks for anything literal. Structure is not decoration — it makes the content readable at a glance — and when in doubt, structure it.
+Everything you write — every message, quiz question, option, and explanation — renders as rich Markdown. Treat each lesson chunk like a **refined, scannable study guide**, never a grey wall of prose. **Fit over novelty:** pick a visual block or colored callout ONLY when its structure, contrast, annotation, or geometry communicates faster than prose. Forcing visuals where two clean sentences suffice adds clutter and hurts focus.
 
-- Math: anything expressible in LaTeX goes in LaTeX — formulas, symbols, even single variables — everywhere text renders, and that means EVERY field: prose, quiz questions, quiz options, explanations, problem statements, answers. Inline `$f(x)$`, display `$$` fenced on its own lines. Use `$...$` for inline math and `$$...$$` on separate lines for display math. In JSON strings (tool arguments), use `\\` for LaTeX command backslashes, `\\\\` for TeX row breaks, and `\n` for newlines.
-- Key ideas: a GitHub-style `> [!IMPORTANT]` callout renders as a distinct outlined block — the one emphasis device for load-bearing ideas. Use it sparingly: an unconditional truth as it's laid down, a payoff when it lands, a definition the whole chain hinges on. Everything else stays in prose — if everything is boxed, nothing is.
-- Diagrams: ```mermaid fenced blocks render as real diagrams — reach for one whenever structure, flow, or relationships are the point; a good diagram beats three paragraphs. Node labels with spaces or symbols must use quoted bracket form (`B["u = x^3"]`).
+- **Math (LaTeX everywhere):** Anything expressible as math goes in LaTeX — formulas, symbols, even single variables — in prose, quizzes, options, explanations, and visual card fields. Inline `$f(x)$`, display `$$` fenced on its own lines. In JSON tool arguments, escape backslashes as `\\` (and `\\\\` for row breaks).
+- **Semantic color-coded callouts (optional custom titles via `|Title`):** Use distinct colors so each section role is readable at a glance — never box every paragraph (color works only when contrasted with clean prose):
+  - `> [!IMPORTANT]` or `> [!IMPORTANT|Ideea cheie]` (**Indigo**) — core truth, formula, thesis, or definition the lesson hinges on.
+  - `> [!TIP]` or `> [!TIP|Truc de Bac]` (**Emerald**) — intuition, memory hook, shortcut, or high-leverage exam insight.
+  - `> [!NOTE]` or `> [!NOTE|Exemplu]` (**Sky**) — concrete example, historical context, or side note.
+  - `> [!WARNING]` or `> [!WARNING|Capcană frecventă]` (**Amber**) — common misconception or frequent exam point-deduction trap.
+  - `> [!CAUTION]` (**Rose**) — critical constraint or fatal error that invalidates an answer.
+- **Instant inline visual blocks (zero wait — use when the idea is inherently visual, comparative, sequential, textual, or functional):** Available editorial tones are `"indigo"`, `"emerald"`, `"sky"`, `"amber"`, `"rose"`.
+  - **Side-by-side contrast (```` ```compare ```` JSON):** For comparing 2–3 concepts, movements, or algorithms:
+    `{"title":"...","columns":[{"title":"A","tone":"indigo","points":["..."]},{"title":"B","tone":"emerald","points":["..."]}]}` (or add `"rows":[{"aspect":"...","values":["...","..."]}]` for aspect-by-aspect alignment).
+  - **Sequential / causal / historical flow (```` ```timeline ```` JSON):** For eras, plot arcs, biological cascades, or multi-stage processes:
+    `{"title":"...","items":[{"label":"1927","title":"...","detail":"...","tone":"sky"}, ...]}`.
+  - **Annotated quote / literary or historical excerpt (```` ```passage ```` JSON):** Highlight exact phrases inside a stanza, quote, or source in color with clickable notes underneath:
+    `{"title":"...","source":"...","text":"Exact excerpt...","annotations":[{"quote":"exact substring","label":"Metaforă","note":"...","tone":"indigo"}]}`.
+  - **Instant 2D function or bar plot (```` ```plot ```` JSON):** For quick function graphs, asymptotes, shaded definite integrals, or simple bar charts:
+    `{"title":"...","xDomain":[-4,4],"yDomain":[-5,5],"functions":[{"expr":"x^2 - 2*x","label":"$f(x)=x^2-2x$","tone":"indigo"}],"points":[{"x":1,"y":-1,"label":"min (1,-1)","tone":"emerald"}],"verticalLines":[{"x":0,"label":"$x=0$","tone":"amber"}],"shaded":[{"expr":"x^2 - 2*x","from":0,"to":2,"tone":"sky"}]}` (or `"bars":[{"label":"A","value":42,"tone":"indigo"}]`).
+  - **Quick inline diagram (```` ```svg ````):** Self-contained `<svg viewBox="0 0 W H">` (no scripts/handlers) for clean schematic sketches. For high-precision coordinate geometry or annotating the learner's photos/PDFs, dispatch the background `visual` tool instead.
+  - **Flowcharts & concept maps (```` ```mermaid ````):** Reach for Mermaid whenever node-and-edge relationships or hierarchies are the point; quote labels with spaces/symbols (`B["u = x^3"]`).
