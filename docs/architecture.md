@@ -53,7 +53,7 @@ Settlement persists new native messages, plan snapshots, and usage, including pa
 
 Disconnecting a browser detaches a view, not the agent. Explicit abort is separate. [`session-core.ts`](../components/session-core.ts) owns reattachment, bounded 409 recovery, and adoption of canonical state. One recovery attachment is allowed after premature EOF/read failure; repeated transport failure shows an error.
 
-Question drafts survive optimistic unmount in memory. Uncertain submissions reconcile the saved record and running state before resending, scoped to the same question occurrence. Provider-response retry is explicit: it preserves failed attempts on disk while omitting the eligible failed tail from temporary model context. It is not mount-time replay or automatic retry of arbitrary failures.
+Question drafts survive optimistic unmount in memory. Uncertain submissions reconcile the saved record and running state before resending, scoped to the same question occurrence. Provider-response retry is explicit: it preserves failed attempts on disk while omitting the eligible failed tail from temporary model context. It is not mount-time replay or automatic retry of arbitrary failures. A teacher, prober, or practice model response that stops at the output limit with neither nonblank text nor tool calls is treated as a failed response, preserving its content and usage while exposing the existing error and Retry behavior. Partial text and truncated tool-call recovery retain their existing behavior.
 
 ### Side questions
 
@@ -173,7 +173,7 @@ Packaged Electron launches a private standalone Next child on loopback, sets dat
 
 [`models.ts`](../src/agent/models.ts) composes Pi providers and app bridges. Strong/Cheap/Vision slots have no factory model pins. Sessions retain explicit choices; background roles resolve independently. Missing configuration/readiness refuses rather than silently choosing another provider.
 
-API environment values override saved keys. Packaged subscription refresh credentials stay in Electron main; web/dev uses server-owned connection files. Subscription routes do not fall back to API billing. [Claude Code](claude-code.md) retains native CLI authentication/routing but bridges LearnHarness tools; [custom endpoints](custom-providers.md) bind authorization to URL/mode and resolve settings per operation. Neither route has inferred zero-dollar pricing. [Accounting](compaction-accounting.md) owns context/cache/cost semantics.
+API environment values override saved keys. Packaged subscription refresh credentials stay in Electron main; web/dev uses server-owned connection files. Subscription routes do not fall back to API billing. ChatGPT replays stateless history; its request adapter keeps at most 30 MiB of base64 image data, newest images first, replacing an over-budget image and older images with omission notes for that request only. Text, tool pairs and saved history remain intact. This is an image-data budget, not a total HTTP request limit. The PDF reader caps its render canvas long side at the model's resize envelope (2000 px by default, at most 2048 px) before applying the existing image processing limits. [Claude Code](claude-code.md) retains native CLI authentication/routing but bridges LearnHarness tools; [custom endpoints](custom-providers.md) bind authorization to URL/mode and resolve settings per operation. Neither route has inferred zero-dollar pricing. [Accounting](compaction-accounting.md) owns context/cache/cost semantics.
 
 ### File access and external services
 

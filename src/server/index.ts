@@ -48,7 +48,7 @@ export { effectivePromptSegments, allSegmentPaths, readPromptOverride } from "..
 // keeps its plain process.env reads (that seam is the point).
 export * from "./keys.ts";
 export * from "./search.ts";
-export { authStore, encryptAuthPayload, decryptAuthPayload } from "../store/auth.ts";
+export { authStore, AuthStorageError, encryptAuthPayload, decryptAuthPayload } from "../store/auth.ts";
 export { ACCESS_TOKEN_COOKIE, remoteTokenAuthorized } from "./desktop-access.ts";
 export * from "./settings-body.ts";
 export { fileAccessConfigurationError } from "./file-access.ts";
