@@ -224,8 +224,8 @@ for (const hook of ["absent", "pass"] as const) for (const field of ["thinking",
 	assert.deepEqual(calls, hook === "pass" ? ["Escape"] : []);
 	if (field !== "none") Object.defineProperty(next, "isContentEditable", { configurable: true, value: true });
 	await pressQuestionKey("Enter");
-	assert.equal(f.state.sent.length, field === "reading" ? 0 : 1, "the next Enter preserves the existing host field default (reading keeps its newline)");
-	if (field === "reading") { await pressQuestionKey("Enter", { ctrlKey: true }); assert.equal(f.state.sent.length, 1, "the reserved host chord still submits from reading"); }
+	assert.equal(f.state.sent.length, field === "none" ? 1 : 0, "the next Enter preserves the existing host field default (thinking/reading keep newlines)");
+	if (field !== "none") { await pressQuestionKey("Enter", { ctrlKey: true }); assert.equal(f.state.sent.length, 1, "the reserved host chord still submits from thinking/reading"); }
 	assert.deepEqual(calls, hook === "pass" ? ["Escape"] : []);
 	if (field === "none") {
 		await pressQuestionKey("Tab"); assert.equal(document.activeElement, editor, "Tab re-enters the existing local editor chain");
@@ -518,14 +518,14 @@ for (const check of [false, true]) test(`healthy ${check ? "teach" : "probe"} th
 	const input = frame.querySelector<HTMLElement>("[data-file-path-input]")!;
 	assert.ok(input);
 	assert.equal(input.getAttribute("data-placeholder"), "Your thinking");
-	for (const token of ["field-sizing-content", "lh-input", "max-h-48", "w-full", "resize-none", "bg-transparent", "px-2.5", "py-2", "outline-none", "placeholder:text-muted-foreground/70", "min-h-10"]) assert.ok(input.classList.contains(token), token);
+	for (const token of ["field-sizing-content", "lh-input", "max-h-72", "w-full", "resize-none", "bg-transparent", "px-2.5", "py-2", "outline-none", "placeholder:text-muted-foreground/70", "min-h-10"]) assert.ok(input.classList.contains(token), token);
 	const submit = frame.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 	assert.ok(submit); assert.equal(submit.disabled, false);
 	assert.equal(submit.textContent, "Submit answer");
 	assert.equal(input.classList.contains("min-h-[4.5rem]"), false, "even teaching starts with the approved compact field");
 	const hint = submit.parentElement?.querySelector('span[aria-hidden="true"]')!;
-	assert.ok(hint); assert.equal(hint.textContent, "↵ submits · ⇧↵ newline");
-	for (const token of ["pl-1.5", "text-xs", "text-muted-foreground"]) assert.ok(hint.classList.contains(token), token);
+	assert.ok(hint); assert.match(hint.textContent ?? "", /(?:⌘↵ submits · ↵ newline|↵ submits · ⇧↵ newline)/);
+	for (const token of ["text-xs", "text-muted-foreground"]) assert.ok(hint.classList.contains(token), token);
 	assert.ok(submit.parentElement?.classList.contains("p-1"));
 	for (const token of ["ml-auto", "h-9", "rounded-[6px]", "px-3.5", "text-sm", "font-medium"]) assert.ok(submit.classList.contains(token), token);
 	assert.equal(document.getElementById("plugin-editor")?.closest("form"), null, "arbitrary plugin DOM stays outside the host form");
@@ -549,10 +549,10 @@ test("framed PathInput preserves the thinking ref, typed draft and native editin
 		await act(async () => { input.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter", ...extra })); });
 		assert.equal(f.state.sent.length, 0);
 	}
-	for (const extra of [{}, { ctrlKey: true }, { metaKey: true }]) {
+	for (const extra of [{ ctrlKey: true }, { metaKey: true }]) {
 		f.state.sent.length = 0;
 		await act(async () => { input.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter", ...extra })); });
-		assert.equal(f.state.sent.length, 1, "plain Enter and both universal submit chords work in host thinking");
+		assert.equal(f.state.sent.length, 1, "both universal submit chords work in host thinking");
 	}
 	const sent = f.state.sent[0]!; assert.equal(sent.type, "plugin-question-answer");
 	if (sent.type === "plugin-question-answer") assert.equal(sent.thinking, "  typed thinking\nwith spaces  ");

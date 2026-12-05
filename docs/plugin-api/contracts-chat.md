@@ -158,6 +158,8 @@ export interface ChatRecord {
     messages: LhMessage[];
     imageSnapshots?: Record<string, ImageSnapshot>;
     kind?: ChatKind;
+    daily?: boolean;
+    dailyScope?: string;
     tree?: PlanTree;
     turns?: TurnUsage[];
     extractions?: ExtractionRunUsage[];
@@ -178,6 +180,8 @@ export interface ChatRecord {
 - [messages](#chatrecord-messages)
 - [imageSnapshots](#chatrecord-imagesnapshots)
 - [kind](#chatrecord-kind)
+- [daily](#chatrecord-daily)
+- [dailyScope](#chatrecord-dailyscope)
 - [tree](#chatrecord-tree)
 - [turns](#chatrecord-turns)
 - [extractions](#chatrecord-extractions)
@@ -229,6 +233,23 @@ The session's kind; an absent field reads as teach.
 
 ```ts
 kind?: ChatKind;
+```
+
+### ChatRecord daily
+
+True for ephemeral Daily Adaptive Practice sessions (kept out of the
+main Sessions project tree and reused per calendar day).
+
+```ts
+daily?: boolean;
+```
+
+### ChatRecord dailyScope
+
+Optional scope key for folder-scoped daily practice sessions (e.g. sorted folder IDs).
+
+```ts
+dailyScope?: string;
 ```
 
 ### ChatRecord tree
@@ -362,6 +383,8 @@ export interface ChatSummary {
     createdAt: string;
     updatedAt: string;
     kind: ChatKind;
+    daily?: boolean;
+    dailyScope?: string;
     messageCount: number;
     phase: Phase3;
     pendingQuestion: boolean;
@@ -379,6 +402,8 @@ export interface ChatSummary {
 - [createdAt](#chatsummary-createdat)
 - [updatedAt](#chatsummary-updatedat)
 - [kind](#chatsummary-kind)
+- [daily](#chatsummary-daily)
+- [dailyScope](#chatsummary-dailyscope)
 - [messageCount](#chatsummary-messagecount)
 - [phase](#chatsummary-phase)
 - [pendingQuestion](#chatsummary-pendingquestion)
@@ -415,6 +440,22 @@ Normalized kind (absent record field reads as teach).
 
 ```ts
 kind: ChatKind;
+```
+
+### ChatSummary daily
+
+True for ephemeral Daily Adaptive Practice runs.
+
+```ts
+daily?: boolean;
+```
+
+### ChatSummary dailyScope
+
+Optional scope key for folder-scoped daily practice runs.
+
+```ts
+dailyScope?: string;
 ```
 
 ### ChatSummary messageCount

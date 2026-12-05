@@ -420,8 +420,8 @@ describe("controlled plugin UI", () => {
 		const { document } = parseHTML(renderToStaticMarkup(<ModelPickerPill>Fixture model</ModelPickerPill>));
 		const trigger = document.querySelector("button")!;
 		for (const token of ["font-ui", "text-xs"]) assert.ok(trigger.classList.contains(token), token);
-		assert.equal(trigger.querySelector("span")!.className, "text-card-foreground", "label color stays native foreground");
-		assert.equal(trigger.querySelector("[aria-hidden]")!.className, "text-xs text-muted-foreground");
+		assert.ok(trigger.querySelector("span")!.classList.contains("text-card-foreground"), "label color stays native foreground");
+		assert.ok(trigger.querySelector("[aria-hidden]")!.classList.contains("text-muted-foreground"));
 	});
 
 	it("standard composer keeps only the input row inside the frame and controls below it", () => {

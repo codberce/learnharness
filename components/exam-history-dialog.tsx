@@ -141,7 +141,7 @@ export function ExamHistoryDialog({ open, onClose }: ExamHistoryDialogProps) {
 																s.trendDeltaPercent && s.trendDeltaPercent > 0
 																	? "font-medium text-emerald-600 dark:text-emerald-400"
 																	: s.trendDeltaPercent && s.trendDeltaPercent < 0
-																		? "font-medium text-amber-600 dark:text-amber-400"
+																		? "font-medium text-warning"
 																		: "text-muted-foreground"
 															}
 														>

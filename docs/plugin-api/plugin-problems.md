@@ -26,8 +26,11 @@ Public SDK type, exported as `NativePluginProblemDefinition`. Import with `impor
 Internal heterogeneous registry; public registration remains schema-generic.
 
 ```ts
-export type NativePluginProblemDefinition = Omit<PluginProblemTypeDefinition, "validateProblem" | "validateSubmission" | "processSubmission"> & {
+export type NativePluginProblemDefinition = Omit<PluginProblemTypeDefinition, "validateProblem" | "verifyProblem" | "validateSubmission" | "processSubmission"> & {
     validateProblem?: (context: PluginProblemValidationContext<any>) => undefined | string[];
+    verifyProblem?: (context: PluginProblemValidationContext<any> & {
+        readonly signal: AbortSignal;
+    }) => undefined | string[] | Promise<undefined | string[]>;
     validateSubmission?: (context: PluginProblemSubmissionValidationContext<any, any>) => undefined | string[];
     processSubmission?: (context: PluginProblemProcessingContext<any, any>) => JsonValue | Promise<JsonValue>;
 };
@@ -38,6 +41,7 @@ export type NativePluginProblemDefinition = Omit<PluginProblemTypeDefinition, "v
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [validateProblem](#nativepluginproblemdefinition-validateproblem)
+- [verifyProblem](#nativepluginproblemdefinition-verifyproblem)
 - [validateSubmission](#nativepluginproblemdefinition-validatesubmission)
 - [processSubmission](#nativepluginproblemdefinition-processsubmission)
 
@@ -52,6 +56,20 @@ validateProblem?: (context: PluginProblemValidationContext<any>) => undefined | 
 | `context` | `PluginProblemValidationContext<any>` |
 
 **Returns:** `undefined \| string[]`.
+
+### NativePluginProblemDefinition verifyProblem
+
+```ts
+verifyProblem?: (context: PluginProblemValidationContext<any> & {
+    readonly signal: AbortSignal;
+}) => undefined | string[] | Promise<undefined | string[]>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginProblemValidationContext<any> & {         readonly signal: AbortSignal;     }` |
+
+**Returns:** `undefined \| string[] \| Promise<undefined \| string[]>`.
 
 ### NativePluginProblemDefinition validateSubmission
 
@@ -709,6 +727,9 @@ export interface PluginProblemTypeDefinition<Q extends TSchema = TSchema, S exte
     problemSchema: Q;
     submissionSchema: S;
     validateProblem?: (context: PluginProblemValidationContext<Static<Q>>) => undefined | string[];
+    verifyProblem?: (context: PluginProblemValidationContext<Static<Q>> & {
+        readonly signal: AbortSignal;
+    }) => undefined | string[] | Promise<undefined | string[]>;
     validateSubmission?: (context: PluginProblemSubmissionValidationContext<Static<Q>, Static<S>>) => undefined | string[];
     processSubmission?: (context: PluginProblemProcessingContext<Static<Q>, Static<S>>) => JsonValue | Promise<JsonValue>;
 }
@@ -728,6 +749,7 @@ export interface PluginProblemTypeDefinition<Q extends TSchema = TSchema, S exte
 - [problemSchema](#pluginproblemtypedefinition-problemschema)
 - [submissionSchema](#pluginproblemtypedefinition-submissionschema)
 - [validateProblem](#pluginproblemtypedefinition-validateproblem)
+- [verifyProblem](#pluginproblemtypedefinition-verifyproblem)
 - [validateSubmission](#pluginproblemtypedefinition-validatesubmission)
 - [processSubmission](#pluginproblemtypedefinition-processsubmission)
 
@@ -799,6 +821,22 @@ validateProblem?: (context: PluginProblemValidationContext<Static<Q>>) => undefi
 | `context` | `PluginProblemValidationContext<Static<Q>>` |
 
 **Returns:** `undefined \| string[]`.
+
+### PluginProblemTypeDefinition verifyProblem
+
+Optional asynchronous pose-time verification (e.g. non-blocking C++ modelSolution verification) run inside tool execute() with AbortSignal.
+
+```ts
+verifyProblem?: (context: PluginProblemValidationContext<Static<Q>> & {
+    readonly signal: AbortSignal;
+}) => undefined | string[] | Promise<undefined | string[]>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginProblemValidationContext<Static<Q>> & {         readonly signal: AbortSignal;     }` |
+
+**Returns:** `undefined \| string[] \| Promise<undefined \| string[]>`.
 
 ### PluginProblemTypeDefinition validateSubmission
 

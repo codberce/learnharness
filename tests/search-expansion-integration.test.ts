@@ -9,6 +9,8 @@ import { SEARCH_ENGINES, type SearchEngineId } from "../src/core/search.ts";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-search-expansion-"));
 process.env.LH_DATA_DIR = path.join(dir, "data");
 process.env.LH_AUTH_FILE = path.join(dir, "auth.json");
+const prevGeminiSearchKey = process.env.LH_GEMINI_SEARCH_KEY;
+process.env.LH_GEMINI_SEARCH_KEY = "";
 for (const { envVar } of SEARCH_ENGINES) delete process.env[envVar];
 const { saveKey, deleteKey, keyStatuses } = await import("../src/server/keys.ts");
 const { writeSettings, readSettings } = await import("../src/store/settings.ts");
@@ -22,6 +24,8 @@ beforeEach(() => {
 });
 after(() => {
 	globalThis.fetch = realFetch;
+	if (prevGeminiSearchKey === undefined) delete process.env.LH_GEMINI_SEARCH_KEY;
+	else process.env.LH_GEMINI_SEARCH_KEY = prevGeminiSearchKey;
 	for (const { envVar } of SEARCH_ENGINES) delete process.env[envVar];
 	fs.rmSync(dir, { recursive: true, force: true });
 });

@@ -650,7 +650,7 @@ export function CritiqueExerciseCard({ exercise }: { exercise: CritiqueExercise 
 					value={reason}
 					onChange={(e) => setReason(e.target.value)}
 					placeholder="Optional: explain in one line why it breaks…"
-					className="w-full rounded-lg border border-border bg-background/70 px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-amber-400/70"
+					className="w-full rounded-lg border border-border bg-background/70 px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-warning/70"
 				/>
 			</div>
 

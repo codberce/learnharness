@@ -37,7 +37,9 @@ TARGET_APP="$RELEASE_DIR/app"
 if [[ "$SKIP_TESTS" -eq 0 ]]; then
   echo "==> Running typecheck and tests..."
   npm run typecheck
-  npm test
+  TEST_DATA_DIR="$(mktemp -d)"
+  LH_DATA_DIR="$TEST_DATA_DIR" npm test
+  rm -rf "$TEST_DATA_DIR"
 fi
 
 echo "==> Building core plugins, authoring docs, Next.js, and standalone server..."

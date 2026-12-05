@@ -1025,6 +1025,9 @@ export interface PluginQuestionTypeDefinition<Q extends TSchema = TSchema, A ext
         description: string;
     };
     validateQuestion?: (context: PluginQuestionValidationContext<Static<Q>>) => undefined | string[];
+    verifyQuestion?: (context: PluginQuestionValidationContext<Static<Q>> & {
+        readonly signal: AbortSignal;
+    }) => undefined | string[] | Promise<undefined | string[]>;
     validateAnswer?: (context: PluginQuestionAnswerValidationContext<Static<Q>, Static<A>>) => undefined | string[];
     gradeAnswer?: (context: PluginQuestionGradingContext<Static<Q>, Static<A>>) => JsonValue | Promise<JsonValue>;
 }
@@ -1048,6 +1051,7 @@ export interface PluginQuestionTypeDefinition<Q extends TSchema = TSchema, A ext
 - [teach.toolName](#pluginquestiontypedefinition-teachtoolname)
 - [teach.description](#pluginquestiontypedefinition-teachdescription)
 - [validateQuestion](#pluginquestiontypedefinition-validatequestion)
+- [verifyQuestion](#pluginquestiontypedefinition-verifyquestion)
 - [validateAnswer](#pluginquestiontypedefinition-validateanswer)
 - [gradeAnswer](#pluginquestiontypedefinition-gradeanswer)
 
@@ -1146,6 +1150,22 @@ validateQuestion?: (context: PluginQuestionValidationContext<Static<Q>>) => unde
 | `context` | `PluginQuestionValidationContext<Static<Q>>` |
 
 **Returns:** `undefined \| string[]`.
+
+### PluginQuestionTypeDefinition verifyQuestion
+
+Optional asynchronous pose-time verification (e.g. non-blocking C++ modelSolution verification) run inside tool execute() with AbortSignal.
+
+```ts
+verifyQuestion?: (context: PluginQuestionValidationContext<Static<Q>> & {
+    readonly signal: AbortSignal;
+}) => undefined | string[] | Promise<undefined | string[]>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginQuestionValidationContext<Static<Q>> & {         readonly signal: AbortSignal;     }` |
+
+**Returns:** `undefined \| string[] \| Promise<undefined \| string[]>`.
 
 ### PluginQuestionTypeDefinition validateAnswer
 
