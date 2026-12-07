@@ -7,6 +7,7 @@ import { AppShell, SidebarProvider } from "@/components/sidebar";
 import { ActivityProvider } from "@/components/activity-dock";
 import { ServerEventsProvider } from "@/components/server-events";
 import { AppearanceProvider } from "@/components/settings/appearance";
+import { SpellcheckLanguageProvider } from "@/components/spellcheck-language";
 import UpdateBanner from "@/components/update-banner";
 import { RemoteAuthGate } from "@/components/remote-auth-gate";
 import { PluginsProvider } from "@/components/plugins";
@@ -54,11 +55,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 			<ServerEventsProvider>
 				<PluginsProvider>
 					<AppearanceProvider initialAppearance={appearance} initialTheme={theme}>
-						<SidebarProvider>
-							<ActivityProvider>
-								<AppShell>{children}</AppShell>
-							</ActivityProvider>
-						</SidebarProvider>
+						<SpellcheckLanguageProvider>
+							<SidebarProvider>
+								<ActivityProvider>
+									<AppShell>{children}</AppShell>
+								</ActivityProvider>
+							</SidebarProvider>
+						</SpellcheckLanguageProvider>
 					</AppearanceProvider>
 				</PluginsProvider>
 			</ServerEventsProvider>

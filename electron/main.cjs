@@ -419,6 +419,39 @@ function createWindow(url, beforeLoad) {
 		openExternalLink(target);
 		return { action: "deny" };
 	});
+	// Native spelling corrections & standard edit menu for editable fields
+	// (contentEditable composers, thinking boxes, inputs). Non-editable areas
+	// are left untouched so app-owned context menus (graph/sidebar) keep control.
+	win.webContents.on("context-menu", (_event, params) => {
+		if (!params.isEditable) return;
+		const template = [];
+		if (params.misspelledWord) {
+			if (params.dictionarySuggestions.length > 0) {
+				for (const suggestion of params.dictionarySuggestions) {
+					template.push({
+						label: suggestion,
+						click: () => win.webContents.replaceMisspelling(suggestion),
+					});
+				}
+			} else {
+				template.push({ label: "No spelling suggestions", enabled: false });
+			}
+			template.push({ type: "separator" });
+			template.push({
+				label: `Add "${params.misspelledWord}" to dictionary`,
+				click: () => win.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
+			});
+			template.push({ type: "separator" });
+		}
+		template.push(
+			{ role: "cut", enabled: params.editFlags.canCut },
+			{ role: "copy", enabled: params.editFlags.canCopy },
+			{ role: "paste", enabled: params.editFlags.canPaste },
+			{ type: "separator" },
+			{ role: "selectAll", enabled: params.editFlags.canSelectAll },
+		);
+		Menu.buildFromTemplate(template).popup({ window: win });
+	});
 
 	beforeLoad?.(win);
 	void win.loadURL(url);
@@ -840,6 +873,60 @@ async function main() {
 		appearance = normalizeAppearance(next);
 		nativeTheme.themeSource = themeSourceFor(appearance.mode);
 		for (const win of BrowserWindow.getAllWindows()) applyChrome(win);
+	});
+	// Dynamic text-box spellchecker: switch Chromium's live Hunspell dictionary
+	// to match the language active in the current session or focused text box.
+	let lastSpellcheckKey = "";
+	const resolveSpellcheckLanguages = (requested) => {
+		const available = session.defaultSession.availableSpellCheckerLanguages ?? [];
+		if (available.length === 0) return [];
+		const byLower = new Map(available.map((code) => [code.toLowerCase(), code]));
+		const out = [];
+		for (const raw of Array.isArray(requested) ? requested : []) {
+			if (typeof raw !== "string") continue;
+			const trimmed = raw.trim().toLowerCase();
+			if (!trimmed) continue;
+			const exact = byLower.get(trimmed);
+			if (exact) {
+				if (!out.includes(exact)) out.push(exact);
+				continue;
+			}
+			const base = trimmed.split(/[-_]/)[0];
+			const preferred = base === "en" ? byLower.get("en-us") : byLower.get(base);
+			const prefix = preferred ?? available.find((code) => code.toLowerCase().startsWith(`${base}-`));
+			if (prefix && !out.includes(prefix)) out.push(prefix);
+		}
+		if (out.length === 0) {
+			const fallback = byLower.get("en-us") ?? available[0];
+			if (fallback) out.push(fallback);
+		}
+		return out.slice(0, 3);
+	};
+	// Pre-warm Romanian alongside English on first boot if its dictionary is not
+	// cached yet so switching into a Romanian session works immediately offline.
+	try {
+		const dictDir = path.join(app.getPath("userData"), "Dictionaries");
+		const cached = fs.existsSync(dictDir) ? fs.readdirSync(dictDir) : [];
+		const hasRo = cached.some((name) => name.toLowerCase().startsWith("ro-"));
+		if (!hasRo) {
+			const warm = resolveSpellcheckLanguages(["en-US", "ro"]);
+			if (warm.length > 0) {
+				session.defaultSession.setSpellCheckerLanguages(warm);
+				lastSpellcheckKey = warm.join(",");
+			}
+		}
+	} catch { /* best-effort dictionary warm-up */ }
+	ipcMain.on("lh:spellcheck-languages", (event, requested) => {
+		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) return;
+		const resolved = resolveSpellcheckLanguages(requested);
+		const key = resolved.join(",");
+		if (resolved.length === 0 || key === lastSpellcheckKey) return;
+		lastSpellcheckKey = key;
+		try {
+			session.defaultSession.setSpellCheckerLanguages(resolved);
+		} catch (err) {
+			console.error("[spellcheck] failed to set languages:", resolved, err);
+		}
 	});
 	let firstWindowOpened = false;
 	reopenWindow = () => {

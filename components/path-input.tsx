@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { FilePathChip } from "./file-path-chip";
 import { CitationChip } from "./citation-chip";
 import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
+import { useFieldSpellcheck } from "./spellcheck-language";
 import { cn } from "../lib/utils";
 import {
 	adjacentPathRange, atomicPathRange, clampPathSelection, insertCitation, insertFilePaths, locateToken,
@@ -60,6 +61,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 	const callbacks = React.useRef({ onValueChange, singleLine, fileInsertion });
 	const composing = React.useRef(false);
 	const [chips, setChips] = React.useState<ChipHost[]>([]);
+	const { lang: spellcheckLang, onSpellcheckFocus, onSpellcheckBlur } = useFieldSpellcheck(value);
 	// Keep this text child immutable: SSR/hydration gets the complete draft,
 	// while subsequent React renders leave the browser-owned editable DOM alone.
 	const initial = React.useRef({ value: normalizePathInputValue(value, singleLine), autoFocus, singleLine });
@@ -376,6 +378,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			{...props}
 			ref={rootRef}
 			role="textbox"
+			lang={props.lang ?? spellcheckLang}
 			aria-label={props["aria-label"] ?? placeholder}
 			aria-multiline={singleLine ? "false" : "true"}
 			aria-placeholder={placeholder}
@@ -390,8 +393,8 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) { event.stopPropagation(); return; }
 				onKeyDown?.(event);
 			}}
-			onFocus={(event) => { controllerRef.current?.remember(); onFocus?.(event); }}
-			onBlur={(event) => { controllerRef.current?.remember(); onBlur?.(event); }}
+			onFocus={(event) => { onSpellcheckFocus(); controllerRef.current?.remember(); onFocus?.(event); }}
+			onBlur={(event) => { onSpellcheckBlur(); controllerRef.current?.remember(); onBlur?.(event); }}
 			onInput={onInput}
 			onPaste={onPaste}
 			onCopy={onCopy}

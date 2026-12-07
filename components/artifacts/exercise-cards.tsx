@@ -26,6 +26,7 @@ import {
 } from "@/src/core";
 import { ChatActionsContext } from "@/components/chat";
 import { InlineRichText } from "@/components/inline-visuals";
+import { useFieldSpellcheck } from "@/components/spellcheck-language";
 
 const PAIR_TONES = [
 	"var(--lh-tone-indigo)",
@@ -87,6 +88,16 @@ export function ClozeExerciseCard({
 		setGrade(null);
 		setAnswers((prev) => ({ ...prev, [id]: val }));
 	};
+
+	const clozeContext = useMemo(
+		() => `${exercise.title}\n${exercise.instruction ?? ""}\n${exercise.template}`,
+		[exercise.title, exercise.instruction, exercise.template],
+	);
+	const activeBlankText = activeBlank ? (answers[activeBlank] ?? "") : "";
+	const { lang: clozeLang, onSpellcheckFocus: onClozeFocus, onSpellcheckBlur: onClozeBlur } = useFieldSpellcheck(
+		activeBlankText,
+		clozeContext,
+	);
 
 	const pickWord = (word: string) => {
 		const target =
@@ -177,8 +188,10 @@ export function ClozeExerciseCard({
 						<span key={idx} className="mx-1 inline-flex items-baseline gap-1 align-baseline">
 							<input
 								type="text"
+								lang={clozeLang}
 								value={val}
-								onFocus={() => setActiveBlank(part.id)}
+								onFocus={() => { setActiveBlank(part.id); onClozeFocus(); }}
+								onBlur={onClozeBlur}
 								onChange={(e) => setBlankValue(part.id, e.target.value)}
 								placeholder={blank.hint ?? "…"}
 								aria-label={`Blank ${part.id}`}
@@ -528,6 +541,14 @@ export function CritiqueExerciseCard({ exercise }: { exercise: CritiqueExercise 
 	const actions = useContext(ChatActionsContext);
 	const [selected, setSelected] = useState<string[]>([]);
 	const [reason, setReason] = useState("");
+	const critiqueContext = useMemo(
+		() => `${exercise.title}\n${exercise.instruction ?? ""}\n${exercise.segments.map((s) => s.text).join("\n")}`,
+		[exercise.title, exercise.instruction, exercise.segments],
+	);
+	const { lang: critiqueLang, onSpellcheckFocus: onCritiqueFocus, onSpellcheckBlur: onCritiqueBlur } = useFieldSpellcheck(
+		reason,
+		critiqueContext,
+	);
 	const [grade, setGrade] = useState<CritiqueGrade | null>(null);
 	const [submitted, setSubmitted] = useState(false);
 
@@ -647,7 +668,10 @@ export function CritiqueExerciseCard({ exercise }: { exercise: CritiqueExercise 
 			<div className="mt-3">
 				<input
 					type="text"
+					lang={critiqueLang}
 					value={reason}
+					onFocus={onCritiqueFocus}
+					onBlur={onCritiqueBlur}
 					onChange={(e) => setReason(e.target.value)}
 					placeholder="Optional: explain in one line why it breaks…"
 					className="w-full rounded-lg border border-border bg-background/70 px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-warning/70"
